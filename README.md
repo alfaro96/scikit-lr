@@ -36,7 +36,7 @@ scikit-lr requires:
 * joblib (>= 1.4.0)
 * NumPy (>= 2.2)
 * SciPy (>= 1.15)
-* scikit-learn (1.9.x)
+* scikit-learn (1.10.x)
 
 ### User installation
 

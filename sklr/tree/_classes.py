@@ -65,8 +65,11 @@ def _complete_node_values(tree):
 class _BaseRankingTree(BaseDecisionTree):
     """Base of the decision trees for rankings, built on those of scikit-learn."""
 
+    # The monotonic constraints and the categorical splits of scikit-learn work on
+    # classes or real values, not on the criteria of the rankings
     _parameter_constraints: dict = {**BaseDecisionTree._parameter_constraints}
     _parameter_constraints.pop("monotonic_cst")
+    _parameter_constraints.pop("categorical_features")
 
     def __sklearn_tags__(self):
         tags = super().__sklearn_tags__()
