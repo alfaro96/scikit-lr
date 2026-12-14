@@ -13,6 +13,7 @@ from functools import partial
 from unittest import mock
 
 from sklearn.base import _fit_context
+from sklearn.ensemble._base import _set_random_states
 from sklearn.neighbors._base import KNeighborsMixin, NeighborsBase, _get_weights
 from sklearn.tree._classes import BaseDecisionTree
 from sklearn.utils._param_validation import (
@@ -37,6 +38,7 @@ __all__ = [
     "_get_weights",
     "_num_samples",
     "_patch_enforce_estimator_tags_y",
+    "_set_random_states",
     "validate_params",
 ]
 
