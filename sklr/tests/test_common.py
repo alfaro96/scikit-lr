@@ -16,6 +16,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.utils.estimator_checks import (
     check_dataframe_column_names_consistency,
+    check_param_validation,
     set_random_state,
 )
 from sklearn.utils.validation import has_fit_parameter
@@ -168,6 +169,12 @@ def test_metadata_routing_pipeline(ranker):
         pipeline = make_pipeline(scaler, ranker).fit(X, y, sample_weight=sample_weight)
 
     assert_array_equal(pipeline.predict(X), expected.predict(X_scaled))
+
+
+@pytest.mark.parametrize("ranker", RANKERS, ids=_ids)
+def test_param_validation(ranker):
+    # scikit-learn runs this check in its own tests, not in parametrize_with_checks
+    _RankingCheck(check_param_validation, _ids(ranker))(ranker)
 
 
 @pytest.mark.parametrize("ranker", RANKERS, ids=_ids)
