@@ -6,7 +6,8 @@ Only the latest minor release of scikit-lr receives fixes, security fixes includ
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.3.x   | :white_check_mark: |
+| 0.4.x   | :white_check_mark: |
+| 0.3.x   | :x:                |
 
 ## Reporting a Vulnerability
 
