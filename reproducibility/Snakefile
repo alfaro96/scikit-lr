@@ -40,14 +40,23 @@ def selected(names, restriction):
 
 
 def cells(paper):
-    return expand(
-        RESULTS + "/{dataset}/{method}/{scenario}/rep{repetition}.json",
-        paper=paper,
-        dataset=selected(PAPERS[paper]["datasets"]["names"], DATASET_NAMES),
-        method=PAPERS[paper]["methods"],
-        scenario=selected(PAPERS[paper]["scenarios"], SCENARIO_NAMES),
-        repetition=range(n_repetitions(PAPERS[paper]["cross_validation"]["outer"])),
-    )
+    # A method may only apply to some of the datasets of its paper
+    return [
+        cell
+        for method, spec in PAPERS[paper]["methods"].items()
+        for cell in expand(
+            RESULTS + "/{dataset}/{method}/{scenario}/rep{repetition}.json",
+            paper=paper,
+            dataset=selected(
+                spec.get("datasets", PAPERS[paper]["datasets"]["names"]), DATASET_NAMES
+            ),
+            method=method,
+            scenario=selected(PAPERS[paper]["scenarios"], SCENARIO_NAMES),
+            repetition=range(
+                n_repetitions(PAPERS[paper]["cross_validation"]["outer"])
+            ),
+        )
+    ]
 
 
 rule all:

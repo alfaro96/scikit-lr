@@ -226,6 +226,9 @@ def report(paper, version, rows, machines, paper_results, paper_datasets):
         table = []
         for d in paper_datasets:
             for method in methods:
+                applies_to = PAPERS[paper]["methods"][method].get("datasets")
+                if applies_to is not None and d["dataset"] not in applies_to:
+                    continue
                 key = (d["dataset"], method, scenario, metric)
                 # The paper may not publish every score, and the results may be
                 # restricted to some datasets and scenarios

@@ -38,6 +38,7 @@ PARAM_GRIDS = {
     "KNeighborsLabelRanker": {"n_neighbors": [3, 7]},
     "KNeighborsPartialLabelRanker": {"n_neighbors": [3, 7]},
     "LabelwiseLabelRanker": {"loss": ["absolute_error", "squared_error"]},
+    "MulticlassLabelRanker": {"subset_size": [2, 3]},
     "PairwiseLabelRanker": {
         "estimator": [LogisticRegression(fit_intercept=False), None]
     },

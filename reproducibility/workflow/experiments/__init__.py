@@ -11,9 +11,10 @@ outer splitter, whose repetitions, if it has several, are run as separate jobs, 
 if some method has a search, the inner splitter that chooses its parameters in each
 outer training fold. Finally, it declares the estimator of each method, its fixed
 parameters, those that depend on the training data, if any, as a function that
-receives the samples and rankings of each training fold and returns them, and the
+receives the samples and rankings of each training fold and returns them, the
 search that chooses the others with the inner cross-validation, if any, as described
-in ``experiments.search``.
+in ``experiments.search``, and the names of the datasets that the method applies to,
+if it does not apply to all of them.
 """
 
 import importlib.util

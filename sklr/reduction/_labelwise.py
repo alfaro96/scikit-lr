@@ -169,6 +169,8 @@ class LabelwiseLabelRanker(MetaEstimatorMixin, LabelRankerMixin, BaseEstimator):
     --------
     PairwiseLabelRanker : Label ranker that learns the preference between each pair
         of labels.
+    MulticlassLabelRanker : Label ranker that classifies the rankings of subsets of
+        labels.
     sklr.neighbors.KNeighborsLabelRanker : Label ranker based on the k-nearest
         neighbors.
     sklr.tree.DecisionTreeLabelRanker : A decision tree label ranker.

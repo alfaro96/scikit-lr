@@ -109,6 +109,7 @@ See the :ref:`reduction` section of the user guide for further details.
    :template: base.rst
 
    LabelwiseLabelRanker
+   MulticlassLabelRanker
    PairwiseLabelRanker
 
 :mod:`sklr.tree`: Decision trees
