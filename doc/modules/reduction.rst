@@ -5,8 +5,8 @@ Reduction to standard learning problems
 
 .. currentmodule:: sklr.reduction
 
-The rankers of :mod:`sklr.reduction` decompose label ranking into several standard
-learning problems, such as classification or regression problems, solve each one
+The rankers of :mod:`sklr.reduction` decompose label ranking into standard learning
+problems, such as classification or regression problems, solve each one
 with an estimator, and combine the predictions of the estimators into a ranking.
 The rankings follow the representation described in :ref:`ranking_representation`,
 with the notation of :ref:`ranking_notation`.
@@ -387,7 +387,139 @@ The example :ref:`sphx_glr_auto_examples_reduction_plot_pairwise_comparison.py`
 compares the estimators of :class:`PairwiseLabelRanker` with
 :class:`LabelwiseLabelRanker`, also with incomplete training rankings.
 
+.. _multiclass_reduction:
+
+Reduction to multiclass classification
+--------------------------------------
+
+:class:`MulticlassLabelRanker` implements the reduction of label ranking to
+multiclass classification of [brinker_reduction_2019]_. For a subset :math:`L` of
+:math:`k` labels, given by the ``subset_size`` parameter, the restriction
+:math:`\sigma^{(L)}` of a ranking :math:`\sigma` to :math:`L` keeps the order of the
+labels of :math:`L` and drops the others, so it is one of the :math:`k!` rankings of
+those labels. Learning it is a multiclass classification problem whose classes are
+these rankings. The ranker fits a multiclass classifier :math:`f_L` to the
+restrictions of the training rankings to each of the :math:`\binom{n}{k}` subsets of
+:math:`k` labels, and predicts the ranking of all the labels that agrees with the
+predictions of most subsets:
+
+>>> from sklr.reduction import MulticlassLabelRanker
+>>> X = [[0], [1], [2], [3], [4], [5]]
+>>> y = [[1, 2, 3], [2, 1, 3], [1, 3, 2], [3, 1, 2], [2, 3, 1], [3, 2, 1]]
+>>> ranker = MulticlassLabelRanker(subset_size=2, random_state=0).fit(X, y)
+>>> ranker.predict([[0.4], [2.6], [4.2]])
+array([[1, 2, 3],
+       [3, 1, 2],
+       [2, 3, 1]])
+
+The subsets are in :attr:`~MulticlassLabelRanker.subsets_`, as the indices of their
+labels, in lexicographic order, and the fitted classifiers in
+:attr:`~MulticlassLabelRanker.estimators_`, in the same order:
+
+>>> ranker.subsets_
+array([[0, 1],
+       [0, 2],
+       [1, 2]])
+
+The training rankings must be complete and without ties, as in
+[brinker_reduction_2019]_, and the predicted rankings are complete and have no ties.
+The ``n_jobs`` parameter fits the classifiers of the subsets in parallel.
+
+Aggregation
+~~~~~~~~~~~
+
+The predicted ranking :math:`\hat\pi` is the one whose restrictions disagree with
+the fewest predictions of the classifiers,
+
+.. math::
+
+    \hat\pi = \arg\min_{\pi \in \Omega} \sum_{L \in \mathcal{Y}_k}
+    \ell_{01}\left(\pi^{(L)}, f_L(\boldsymbol{x})\right),
+
+equations (1) and (2) of [brinker_reduction_2019]_, where :math:`\mathcal{Y}_k` is
+the set of the subsets of :math:`k` labels, :math:`\Omega` is the set of the
+rankings of the :math:`n` labels, and the 0/1 loss :math:`\ell_{01}` is zero if both
+rankings are equal and one otherwise. When several rankings disagree with the same
+number of predictions, the predicted one gives the smallest position to the first
+label, then to the second one, and so on. The classifiers are fitted independently,
+so their predictions need not be the restrictions of a single ranking, and the
+redundancy of the subsets, which share labels, lets the aggregation correct some of
+their errors [brinker_reduction_2019]_.
+
+With :math:`k = 2`, the subsets are the pairs of labels, as in
+:ref:`pairwise_comparison`, but each classifier only predicts which label of its pair
+is ahead, and the predicted ranking reverses the fewest of these preferences. It may
+differ from the weighted voting of :class:`PairwiseLabelRanker`, which sums the
+probabilities of the classifiers. With :math:`k = n`, a single classifier predicts
+the whole ranking.
+
+The ranker finds the minimum exactly, by comparing the predictions with the
+restrictions of the :math:`n!` rankings of the labels, so
+:meth:`~MulticlassLabelRanker.fit` accepts at most ``9`` labels.
+
+Size of the subsets
+~~~~~~~~~~~~~~~~~~~
+
+[brinker_reduction_2019]_ do not fix :math:`k`. Larger subsets keep more of the
+dependencies between the labels, but their classifiers have up to :math:`k!` classes
+and fewer samples of each one. Subsets of about :math:`n / 2` labels are the most
+numerous, so their predictions are the most redundant. In their experiments,
+:math:`k = 3` gives the best rank correlations for more than four labels, and the
+ranking by pairwise comparison for at most four, so they suggest :math:`k = 3` or
+:math:`k = 4`. The default ``subset_size`` is ``3``, and it must be between ``2``
+and :math:`n`. As any other parameter, it can be chosen by cross-validation, as
+described in :ref:`sklearn_integration`.
+
+Default estimator
+~~~~~~~~~~~~~~~~~
+
+With ``estimator=None``, the classifier of each subset is a
+:class:`~sklearn.tree.DecisionTreeClassifier` with its default parameters, the
+analogue of the J48 decision tree of Weka used in the experiments of
+[brinker_reduction_2019]_. Its splits only compare each feature with a threshold,
+so the scale of the features does not matter. The tree chooses the features of
+each split at random, so the ``random_state`` parameter of the ranker gives the
+classifier of each subset its own seed, which replaces the ``random_state``
+parameters of the estimator, and must be fixed to an integer for the results to be
+reproducible.
+
+Other estimators
+~~~~~~~~~~~~~~~~
+
+The ``estimator`` parameter takes any multiclass classifier with :term:`fit` and
+:term:`predict` methods, which is cloned for each subset. The aggregation only uses
+the predicted classes, so the classifier does not need :term:`predict_proba`. Its
+classes are integers that encode the rankings of the labels of the subset, and only
+the rankings that appear in the training data are classes. A subset that all the
+training rankings of positive weight order in the same way gets a
+:class:`~sklearn.dummy.DummyClassifier` that predicts that ranking, since some
+classifiers reject a single class. A classifier that is not multiclass by itself,
+such as :class:`~sklearn.svm.LinearSVC`, decomposes each subset further into binary
+problems. If ``sample_weight`` is passed to :meth:`~MulticlassLabelRanker.fit`, the
+classifier must accept it in its ``fit`` method, and the samples of zero weight are
+left out.
+
+Complexity
+~~~~~~~~~~
+
+The ranker fits :math:`\binom{n}{k}` classifiers, each on the :math:`N` training
+samples, with up to :math:`k!` classes [brinker_reduction_2019]_. With :math:`k = 3`,
+it fits :math:`(n - 2) / 3` times as many classifiers as :class:`PairwiseLabelRanker`.
+For each predicted sample, the classifiers predict a class each, and the aggregation
+compares their :math:`\binom{n}{k}` predictions with the restrictions of the
+:math:`n!` rankings, which takes :math:`O(n! \binom{n}{k})` time, with a table of
+the same size computed once per call to :meth:`~MulticlassLabelRanker.predict`.
+
+The example :ref:`sphx_glr_auto_examples_reduction_plot_multiclass_reduction.py`
+compares the sizes of the subsets of :class:`MulticlassLabelRanker` with
+:class:`PairwiseLabelRanker`.
+
 .. rubric:: References
+
+.. [brinker_reduction_2019] K. Brinker and E. Hüllermeier, "A reduction of label
+   ranking to multiclass classification", in Machine Learning and Knowledge
+   Discovery in Databases (ECML PKDD 2019), Lecture Notes in Computer Science,
+   vol. 11908, pp. 204-219, 2019.
 
 .. [cheng_labelwise_2013] W. Cheng, S. Henzgen and E. Hüllermeier, "Labelwise
    versus pairwise decomposition in label ranking", in Proceedings of the Workshop

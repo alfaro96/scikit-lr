@@ -20,9 +20,10 @@ instance, a :class:`~sklearn.compose.ColumnTransformer` can encode the categoric
 features before a ranker, which needs numerical features, as in
 :ref:`sphx_glr_auto_examples_model_selection_plot_data_frames_sample_weight.py`.
 Scaling matters for the nearest neighbors rankers, which find the neighbors with a
-distance between the features, and for the rankers of :mod:`sklr.reduction` with
-their default estimators, which penalize their coefficients, but not for the trees,
-whose splits only compare each feature with a threshold.
+distance between the features, and for the rankers of :mod:`sklr.reduction` whose
+estimators penalize their coefficients, such as regularized linear models, but not
+for the trees, whose splits only compare each feature with a threshold, nor for the
+rankers of :mod:`sklr.reduction` whose estimators are trees.
 
 Model selection
 ---------------
@@ -66,11 +67,14 @@ neighbors and aggregate their rankings within a single ranker. Likewise, the
 ``n_jobs`` parameter of the rankers of :mod:`sklr.reduction` fits their estimators
 in parallel.
 
-The trees choose the features of each split at random, as in scikit-learn, so
-their ``random_state`` must be fixed to an integer for the results to be
-reproducible, as described in :ref:`randomness <sklearn:randomness>`. Then the
-model selection tools give the same results with any number of jobs, because each
-ranker only depends on its own ``random_state``.
+The trees choose the features of each split at random, as in scikit-learn, and so
+do the estimators of the rankers of :mod:`sklr.reduction` when they are trees. For
+the results to be reproducible, as described in
+:ref:`randomness <sklearn:randomness>`, the ``random_state`` parameter of a ranker
+that has one must be fixed to an integer, and so must that of the estimator of a
+ranker of :mod:`sklr.reduction` that has none, since a ranker that has one gives
+its estimators their seeds. Then the model selection tools give the same results
+with any number of jobs, because each ranker only depends on these seeds.
 
 .. _sklearn_integration_sample_weights:
 
