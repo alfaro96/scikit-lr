@@ -78,6 +78,9 @@ sphinx_gallery_conf = {
 html_theme = "pydata_sphinx_theme"
 html_static_path = ["scripts"]
 html_js_files = ["plotly_resize.js"]
+# The figures of the reproduction of the papers compare many methods and datasets,
+# so its page drops the navigation of the section to give them its width
+html_sidebars = {"auto_examples/reproducibility/plot_paper_reproduction": []}
 html_theme_options = {
     # The development version is published in its own directory of the site,
     # and every release in the one of its minor release

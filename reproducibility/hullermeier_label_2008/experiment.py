@@ -29,6 +29,8 @@ def weka_logistic_regression():
 
 
 PAPER = {
+    "citation": "Hüllermeier et al. (2008)",
+    "title": "Label ranking by learning pairwise preferences",
     # The semi-synthetic and the yeast datasets of Table 2 (p. 1908)
     "datasets": {
         "tag": "label-ranking",
@@ -56,6 +58,7 @@ PAPER = {
     # The paper tunes no parameter
     "methods": {
         "rpc": {
+            "label": "RPC",
             "estimator": PairwiseLabelRanker,
             "params": {"estimator": weka_logistic_regression()},
         },

@@ -9,6 +9,8 @@ from sklearn.model_selection import KFold, RepeatedKFold
 from sklr.neighbors import KNeighborsLabelRanker
 
 PAPER = {
+    "citation": "Cheng et al. (2010)",
+    "title": "Label ranking methods based on the Plackett-Luce model",
     "datasets": {
         "tag": "label-ranking",
         "names": [
@@ -41,6 +43,7 @@ PAPER = {
     # The grid of numbers of neighbors is on p. 5
     "methods": {
         "ib-pl": {
+            "label": "IB-PL",
             "estimator": KNeighborsLabelRanker,
             "params": {"model": "plackett_luce", "weights": "uniform"},
             "search": partial(grid_search, grid={"n_neighbors": [5, 10, 15, 20]}),
@@ -48,6 +51,7 @@ PAPER = {
         # The paper disables the distance weights of IB-Mal for a fair
         # comparison with IB-PL
         "ib-mal": {
+            "label": "IB-Mal",
             "estimator": KNeighborsLabelRanker,
             "params": {"model": "mallows", "weights": "uniform"},
             "search": partial(grid_search, grid={"n_neighbors": [5, 10, 15, 20]}),
