@@ -80,7 +80,7 @@ This directory reproduces the experiments of the papers whose methods scikit-lr 
   * Not specified: the parameters of J48 and of the probabilities that RPC takes from it, so `DecisionTreeClassifier` of scikit-learn, with its default parameters, stands for it.
   * Notes: the base learner differs from the paper: `DecisionTreeClassifier` of scikit-learn, with its default parameters, grows each tree without pruning until its leaves are pure, while the paper uses J48 of Weka, a different implementation of decision trees, with parameters that it does not give. The scores of scikit-lr are higher than the published ones in 57 of the 59 results, by up to 0.47 on housing, with RPC as much as with LR2MC, so the differences may come from the trees rather than from the methods.
 
-Each directory holds the protocol of its paper (`experiment.py`), which declares its datasets, scenarios, metrics, cross-validation and methods, as the docstring of `workflow/experiments/__init__.py` describes, the published scores (`paper_results.csv`, with the metric of each one) and datasets (`paper_datasets.csv`), with the table and page they come from, and the results of each version of scikit-lr under `results/<version>/`. The workflow finds the papers by their `experiment.py`, so adding a paper only takes its directory. What the papers share is in `workflow/experiments/`: the datasets and the transformations of their rankings (`datasets.py`), the metrics (`metrics.py`) and the searches of the parameters (`search.py`), such as a grid or the doubling and binary search of `alfaro_learning_2021`, whose options each paper sets.
+Each directory holds the protocol of its paper (`experiment.py`), which declares its citation and title, its datasets, scenarios, metrics, cross-validation and methods, with their names in the paper, as the docstring of `workflow/experiments/__init__.py` describes, the published scores (`paper_results.csv`, with the metric of each one) and datasets (`paper_datasets.csv`), with the table and page they come from, and the results of each version of scikit-lr under `results/<version>/`. The workflow finds the papers by their `experiment.py`, so adding a paper only takes its directory. What the papers share is in `workflow/experiments/`: the datasets and the transformations of their rankings (`datasets.py`), the metrics (`metrics.py`) and the searches of the parameters (`search.py`), such as a grid or the doubling and binary search of `alfaro_learning_2021`, whose options each paper sets.
 
 ## Datasets
 
@@ -104,13 +104,13 @@ Each job writes `results/<version>/<dataset>/<method>/<scenario>/rep<repetition>
 
 ### On GitHub Actions
 
-The "Reproducibility" workflow runs the experiments of a release, by hand from the branch with the commit of its version:
+The "Reproducibility" workflow runs the experiments by hand from a branch: from the branch of a release, with the commit of its version, to keep its results, and from `master`, after merging a change to a method, so that the documentation of the development version shows its latest results:
 
 ```
 gh workflow run reproducibility.yml --ref <branch>
 ```
 
-It downloads the datasets once, splits the experiments into batches that run in parallel, with `snakemake cells --config batch=<i>/<n>`, and then writes the reports and opens a pull request with the results against that branch. GitHub Actions must be allowed to create pull requests in the settings of the repository.
+It downloads the datasets once, splits the experiments into batches that run in parallel, with `snakemake cells --config batch=<i>/<n>`, and then writes the reports and opens a pull request with the results against that branch. For a release, the pull request adds all the results of its version. For a development version, it only adds the aggregated results, the reports and the environment of each paper, since the results of each cell would grow the history of `master` with every run, and it replaces the results of any earlier development version, so that `master` only keeps the latest ones; the pull request of a release drops them too. GitHub Actions must be allowed to create pull requests in the settings of the repository.
 
 Adding the `reproducibility` label to a pull request runs the same experiments on its last commit, to check its changes, such as a new method, before a release. The reports are then stored as an artifact of the run instead of opening a pull request, and the label is removed, so that adding it again runs them again.
 
@@ -124,7 +124,7 @@ micromamba activate scikit-lr-reproducibility
 pip install --no-build-isolation --no-deps .
 ```
 
-The results of a development version are only for checking the changes before a release, and are not committed.
+The results computed on a machine of your own are only for checking the changes, and are not committed: those of the documentation come from the workflow.
 
 Then run the workflow from this directory, with the number of cores to use:
 
