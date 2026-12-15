@@ -82,9 +82,11 @@ on those that target the development branch.
    stores their results under the version and opens a pull request with them
    against the branch. Review the reports in
    ``reproducibility/<paper>/results/<version>`` and merge it, so that the tag and
-   the documentation of the version include the results. A version that does not
-   change the estimators may skip this step: the documentation then shows the
-   results of the latest version that has them.
+   the documentation of the version include the results. The pull request also
+   drops the results of the development version that the release branch got from
+   the development branch. A version that does not change the estimators may skip
+   this step: the documentation then shows the results of the latest version that
+   has them, which may be those of the development version.
 
    .. code-block:: console
 
@@ -125,6 +127,26 @@ minor release. A final release, not a pre-release, also becomes the stable
 version, where the root of the site redirects to, unless a newer minor release
 already is. The pushes to the development branch publish the development
 version.
+
+.. _development_reproduction:
+
+Reproduction of the development version
+---------------------------------------
+
+The documentation of the development version shows the latest results of the
+"Reproducibility" workflow on the development branch, so after merging a pull
+request that adds or changes a method, run the workflow from it:
+
+.. code-block:: console
+
+   $ gh workflow run reproducibility.yml --ref master
+
+It opens a pull request against the development branch with the aggregated
+results, the reports and the environment of each paper under the development
+version, without the results of each cell, which would grow the history of the
+branch with every run, and replacing the results of any earlier development
+version. Review the reports in ``reproducibility/<paper>/results/<version>`` and
+merge it.
 
 .. _supported_versions:
 

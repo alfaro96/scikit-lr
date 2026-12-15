@@ -15,12 +15,13 @@ papers do not specify their random splits or every detail of their protocol, and
 some use base learners of other libraries. It succeeds when the scores are close
 to the published ones and, above all, when the methods compare as in the paper.
 
-The experiments take hours, so they are not run here. They are run with the
-workflow of the ``reproducibility`` directory of the repository of scikit-lr,
-whose ``README.md`` describes the protocol of each paper and how it differs from
-the published one, and this example reads the results committed there for the
-latest version of scikit-lr that has them. The figures are interactive: a menu
-chooses what they show, and hovering over a mark shows its values.
+The experiments take hours, so they are not run here. They are run with the workflow
+of the ``reproducibility`` directory of the repository of scikit-lr, whose
+``README.md`` describes the protocol of each paper and how it differs from the
+published one, and this example reads the results committed there for the latest
+version of scikit-lr that has them, which in the development version are those of
+its latest run. The figures are interactive: a menu chooses what they show, and
+hovering over a mark shows its values.
 """
 
 # %%
@@ -65,13 +66,20 @@ METRIC_NAMES = {
 }
 
 
+def version_key(path):
+    """Order the versions of the results, a development one before its release."""
+    major, minor, patch, dev = re.fullmatch(
+        r"(\d+)\.(\d+)\.(?:(\d+)|dev(\d+))", path.parent.name
+    ).groups()
+    if dev is None:
+        return int(major), int(minor), 1, int(patch)
+    return int(major), int(minor), 0, int(dev)
+
+
 def load_results(paper):
     """Join the results of the latest version of a paper with the published ones."""
     paths = (REPRODUCIBILITY / paper / "results").glob("*/results.csv")
-    paths = sorted(
-        paths,
-        key=lambda path: [int(n) for n in re.findall(r"\d+", str(path.parent.name))],
-    )
+    paths = sorted(paths, key=version_key)
     if not paths:
         return None
     published = pd.read_csv(REPRODUCIBILITY / paper / "paper_results.csv")
