@@ -14,6 +14,8 @@ from sklr.reduction._ordinal import OrdinalLogisticRegression
 WEKA_RIDGE = 1e-8
 
 PAPER = {
+    "citation": "Cheng et al. (2013)",
+    "title": "Labelwise versus pairwise decomposition in label ranking",
     # The semi-synthetic datasets of Table 1 (p. 134). Its real-world datasets,
     # sushi and students, could not be obtained
     "datasets": {
@@ -41,6 +43,7 @@ PAPER = {
     # minimize, so it is the default one
     "methods": {
         "lwd": {
+            "label": "LWD",
             "estimator": LabelwiseLabelRanker,
             "params": {
                 "estimator": OrdinalLogisticRegression(

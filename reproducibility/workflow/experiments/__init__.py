@@ -2,19 +2,20 @@
 
 Each paper has a directory named by its citation key, whose ``experiment.py``
 declares its protocol in ``PAPER``, collected here in ``PAPERS``. It declares the
+short citation and the title of the paper, which the documentation shows, and the
 tag of its datasets in OpenML and their names there, and its scenarios, each with a
 description and the function that transforms the training rankings in it, which
 receives them and a random state, or ``None`` to train with them as they are. It
 also declares the names of its metrics in ``METRICS``, the first of which chooses
-the parameters in the inner cross-validation, and its cross-validation: the
-outer splitter, whose repetitions, if it has several, are run as separate jobs, and,
-if some method has a search, the inner splitter that chooses its parameters in each
-outer training fold. Finally, it declares the estimator of each method, its fixed
-parameters, those that depend on the training data, if any, as a function that
-receives the samples and rankings of each training fold and returns them, the
-search that chooses the others with the inner cross-validation, if any, as described
-in ``experiments.search``, and the names of the datasets that the method applies to,
-if it does not apply to all of them.
+the parameters in the inner cross-validation, and its cross-validation: the outer
+splitter, whose repetitions, if it has several, are run as separate jobs, and, if
+some method has a search, the inner splitter that chooses its parameters in each
+outer training fold. Finally, it declares the name of each method in the paper, its
+estimator, its fixed parameters, those that depend on the training data, if any, as
+a function that receives the samples and rankings of each training fold and returns
+them, the search that chooses the others with the inner cross-validation, if any, as
+described in ``experiments.search``, and the names of the datasets that the method
+applies to, if it does not apply to all of them.
 """
 
 import importlib.util

@@ -11,6 +11,8 @@ from sklr.neighbors import KNeighborsPartialLabelRanker
 from sklr.tree import DecisionTreePartialLabelRanker
 
 PAPER = {
+    "citation": "Alfaro et al. (2021)",
+    "title": "Learning decision trees for the partial label ranking problem",
     "datasets": {
         "tag": "partial-label-ranking",
         "names": [
@@ -44,12 +46,17 @@ PAPER = {
     "methods": {
         # The baseline, which predicts the consensus bucket order of all the
         # training rankings for every sample (p. 906)
-        "zero_r": {"estimator": DummyPartialLabelRanker, "params": {}},
+        "zero_r": {
+            "label": "Zero-R",
+            "estimator": DummyPartialLabelRanker,
+            "params": {},
+        },
         # KNN-E-D in the tables, with the Euclidean distance and the inverse
         # distance weights, and the number of neighbors chosen from five by doubling it
         # and then by a binary search (p. 905). The paper does not bound it, so it is
         # bounded by the training samples of the inner folds
         "ibplr": {
+            "label": "IBPLR",
             "estimator": KNeighborsPartialLabelRanker,
             "params": {"weights": "distance"},
             "search": partial(
@@ -65,6 +72,7 @@ PAPER = {
         # is the number of labels (pp. 901 and 897)
         **{
             method: {
+                "label": method.upper().replace("_", "-"),
                 "estimator": DecisionTreePartialLabelRanker,
                 "params": {"criterion": criterion, "random_state": 0},
                 "data_params": lambda X, y: {"min_samples_split": 2 * y.shape[1]},

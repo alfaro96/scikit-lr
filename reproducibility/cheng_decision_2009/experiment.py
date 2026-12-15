@@ -10,6 +10,8 @@ from sklr.neighbors import KNeighborsLabelRanker
 from sklr.tree import DecisionTreeLabelRanker
 
 PAPER = {
+    "citation": "Cheng et al. (2009)",
+    "title": "Decision tree and instance-based learning for label ranking",
     "datasets": {
         "tag": "label-ranking",
         "names": [
@@ -44,6 +46,7 @@ PAPER = {
     # [cheng_label_2010] (p. 5) is used
     "methods": {
         "iblr": {
+            "label": "IBLR",
             "estimator": KNeighborsLabelRanker,
             "params": {"model": "mallows", "weights": "dudani"},
             "search": partial(grid_search, grid={"n_neighbors": [5, 10, 15, 20]}),
@@ -52,6 +55,7 @@ PAPER = {
         # consistent nodes and on nodes with fewer than 2|Y| labels, where Y is
         # the set of labels (p. 5), read as fewer than 2|Y| samples
         "lrt": {
+            "label": "LRT",
             "estimator": DecisionTreeLabelRanker,
             "params": {"random_state": 0},
             "data_params": lambda X, y: {"min_samples_split": 2 * y.shape[1]},

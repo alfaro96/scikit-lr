@@ -24,6 +24,8 @@ N_LABELS = {
 }
 
 PAPER = {
+    "citation": "Brinker and Hüllermeier (2019)",
+    "title": "A reduction of label ranking to multiclass classification",
     # The datasets with at most 7 labels of Table 1 (p. 213)
     "datasets": {"tag": "label-ranking", "names": list(N_LABELS)},
     # Complete training rankings (p. 206)
@@ -37,11 +39,13 @@ PAPER = {
     # Table 2 (p. 214), for all the methods. The paper tunes no parameter
     "methods": {
         "rpc": {
+            "label": "RPC",
             "estimator": PairwiseLabelRanker,
             "params": {"estimator": DecisionTreeClassifier(random_state=0)},
         },
         **{
             f"lr2mc_{k}": {
+                "label": f"LR2MC-{k}",
                 "estimator": MulticlassLabelRanker,
                 "params": {"subset_size": k, "random_state": 0},
                 "datasets": [name for name, n in N_LABELS.items() if n >= k],
