@@ -1,4 +1,4 @@
-"""Protocol of [brinker_reduction_2019] for LR2MC and RPC."""
+"""Protocol of [brinker_reduction_2019] for RPC and LR2MC."""
 
 from experiments.datasets import missing_labels_scenarios
 from sklearn.model_selection import RepeatedKFold
@@ -26,23 +26,28 @@ N_LABELS = {
 PAPER = {
     "citation": "Brinker and Hüllermeier (2019)",
     "title": "A reduction of label ranking to multiclass classification",
-    # The datasets with at most 7 labels of Table 1 (p. 213)
+    # The datasets of Table 1 (p. 213), those of [cheng_label_2010] with at most seven
+    # labels
     "datasets": {"tag": "label-ranking", "names": list(N_LABELS)},
     # Complete training rankings (p. 206)
     "scenarios": missing_labels_scenarios([0]),
+    # Kendall's tau, that of Table 2 (p. 214)
     "metrics": ["kendall_tau"],
     # Five repetitions of a ten-fold cross-validation (p. 213)
     "cross_validation": {
         "outer": RepeatedKFold(n_splits=10, n_repeats=5, random_state=0),
     },
-    # The decision tree of scikit-learn stands for J48 of Weka, the base learner of
-    # Table 2 (p. 214), for all the methods. The paper tunes no parameter
     "methods": {
+        # The decision tree of scikit-learn stands for J48 of Weka, the base learner
+        # of Table 2 (p. 214). The paper tunes no parameter
         "rpc": {
             "label": "RPC",
             "estimator": PairwiseLabelRanker,
             "params": {"estimator": DecisionTreeClassifier(random_state=0)},
         },
+        # Each one only on the datasets with at least as many labels (p. 214), with
+        # the decision tree of scikit-learn, its default estimator, in place of J48.
+        # The paper tunes no parameter
         **{
             f"lr2mc_{k}": {
                 "label": f"LR2MC-{k}",

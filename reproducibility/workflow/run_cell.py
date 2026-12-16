@@ -95,6 +95,7 @@ def run_fold(paper, ranker, data_params, search, transform, X, y, train, test, s
 
 
 def main():
+    """Run the repetition given in the arguments and write its results."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--paper", required=True)
     parser.add_argument("--dataset", required=True)

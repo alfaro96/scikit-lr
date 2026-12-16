@@ -3,8 +3,8 @@
 A search receives the ranker, the inner scorer and splitter, and the samples and
 rankings of the training fold, and returns the chosen parameters and the mean inner
 score of each candidate tried, as a list of dictionaries with its parameters and
-its score. Its own options are fixed with :func:`functools.partial` in the
-protocol of each paper.
+its score. Its own options are fixed with :func:`functools.partial` where the
+method is configured.
 """
 
 from functools import partial

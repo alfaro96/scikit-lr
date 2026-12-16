@@ -15,7 +15,8 @@ estimator, its fixed parameters, those that depend on the training data, if any,
 a function that receives the samples and rankings of each training fold and returns
 them, the search that chooses the others with the inner cross-validation, if any, as
 described in ``experiments.search``, and the names of the datasets that the method
-applies to, if it does not apply to all of them.
+applies to, if it does not apply to all of them. The methods that several papers
+configure in the same way are in ``experiments.methods``.
 """
 
 import importlib.util
@@ -35,8 +36,6 @@ def load_paper(path):
     return module.PAPER
 
 
-# Each directory of the reproduction with an experiment.py is a paper, named by
-# its citation key
 PAPERS = {
     path.parent.name: load_paper(path)
     for path in sorted(Path(__file__).parents[2].glob("*/experiment.py"))
