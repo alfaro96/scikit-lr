@@ -7,7 +7,11 @@ import numpy as np
 import pytest
 from numpy.testing import assert_array_equal
 
-from sklr._aggregation.bucket_pivot import aggregate, aggregate_batch
+from sklr._aggregation.bucket_pivot import (
+    aggregate,
+    aggregate_batch,
+    aggregate_matrices_batch,
+)
 from sklr._aggregation.tests import _oracles
 from sklr._aggregation.tests._oracles import random_partial_rankings
 
@@ -178,3 +182,65 @@ assert (result == np.vstack([y, y[:, ::-1]])).all()
     # The size of the stack of the threads is only read when OpenMP starts
     env = {**os.environ, "OMP_STACKSIZE": "256K"}
     subprocess.run([sys.executable, "-c", code], env=env, check=True)
+
+
+def _random_upper(n_rows, n_labels, random_state):
+    """Draw entries above the diagonal of pair order matrices, multiples of 1/8.
+
+    Multiples of 1/8 are exact in floating point and hit the thresholds of the
+    algorithm, 1/4 and 3/4, and ties of the DANI indices.
+    """
+    rng = np.random.RandomState(random_state)
+    return rng.randint(0, 9, size=(n_rows, n_labels * (n_labels - 1) // 2)) / 8
+
+
+@pytest.mark.parametrize("n_labels", [2, 3, 5, 7])
+def test_aggregate_matrices_batch_oracle(n_labels):
+    """Check the consensus of pair order matrices against the oracle."""
+    upper = _random_upper(40, n_labels, random_state=n_labels)
+    expected = [
+        _oracles.aggregate_matrix(
+            _oracles.complete_matrix([Fraction(x) for x in row], n_labels),
+            range(n_labels),
+        )
+        for row in upper
+    ]
+    assert_array_equal(
+        aggregate_matrices_batch(upper, np.arange(n_labels), n_labels), expected
+    )
+
+
+@pytest.mark.parametrize("items", [[], [1, 3], [0, 2, 3, 4]])
+def test_aggregate_matrices_batch_items(items):
+    """Check that the labels that are not items are tied in a last bucket."""
+    upper = _random_upper(20, 5, random_state=0)
+    expected = [
+        _oracles.aggregate_matrix(
+            _oracles.complete_matrix([Fraction(x) for x in row], 5), items
+        )
+        for row in upper
+    ]
+    assert_array_equal(aggregate_matrices_batch(upper, items, 5), expected)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_aggregate_matrices_batch_of_rankings(seed):
+    """Check that the pair order matrix of some rankings gives their consensus."""
+    y = random_partial_rankings(6, 4, missing=0.0, random_state=seed)
+    matrix, _ = _oracles.pair_order_matrix(y, [1] * 6)
+    upper = [matrix[u][v] for u, v in zip(*np.triu_indices(4, k=1))]
+    ranking = aggregate_matrices_batch(
+        np.array([upper], dtype=np.float64), np.arange(4), 4
+    )[0]
+    assert_array_equal(ranking, aggregate(y))
+
+
+@pytest.mark.parametrize("n_threads", [1, 2, 8])
+def test_aggregate_matrices_batch_threads(n_threads):
+    """Check that the number of threads does not change the consensus."""
+    upper = _random_upper(50, 6, random_state=0)
+    expected = aggregate_matrices_batch(upper, np.arange(6), 6)
+    assert_array_equal(
+        aggregate_matrices_batch(upper, np.arange(6), 6, n_threads=n_threads),
+        expected,
+    )

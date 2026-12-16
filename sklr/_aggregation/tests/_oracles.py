@@ -169,3 +169,32 @@ def aggregate(y, sample_weight=None):
     for position, bucket in enumerate(buckets, start=1):
         ranking[bucket] = position
     return ranking
+
+
+def aggregate_matrix(matrix, items):
+    """Find the consensus bucket order of `items` from a pair order matrix.
+
+    The other labels are tied in a last bucket. Returns the positions of the labels.
+    """
+    n_labels = len(matrix)
+    items = sorted(items)
+    buckets = lia_mp2(matrix, items, dani(matrix, items)) if items else []
+    rest = [u for u in range(n_labels) if u not in items]
+    if rest:
+        buckets.append(rest)
+    ranking = np.empty(n_labels, dtype=np.intp)
+    for position, bucket in enumerate(buckets, start=1):
+        ranking[bucket] = position
+    return ranking
+
+
+def complete_matrix(upper, n_labels):
+    """Complete a pair order matrix from its entries above the diagonal.
+
+    `upper` holds the entries :math:`C(y_i, y_j)`, with :math:`i < j`, in the order
+    of :func:`numpy.triu_indices`, as fractions.
+    """
+    matrix = [[Fraction(1, 2)] * n_labels for _ in range(n_labels)]
+    for (u, v), entry in zip(itertools.combinations(range(n_labels), 2), upper):
+        matrix[u][v], matrix[v][u] = entry, 1 - entry
+    return matrix

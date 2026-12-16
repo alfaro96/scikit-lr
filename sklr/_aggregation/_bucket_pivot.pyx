@@ -398,3 +398,67 @@ def aggregate_batch(
             index_work[thread],
         )
     return ranking
+
+
+# The items are also distinct, sorted and below n_labels
+@cython.boundscheck(False)
+@cython.wraparound(False)
+def aggregate_matrices_batch(
+    const float64_t[:, ::1] upper,
+    const intp_t[::1] items,
+    intp_t n_labels,
+    int n_threads,
+):
+    """Find a consensus bucket order of some labels from each pair order matrix.
+
+    Each row of `upper` holds the entries :math:`C(y_i, y_j)`, with :math:`i < j`,
+    of a pair order matrix, in the order of :func:`numpy.triu_indices`, which is
+    completed with :math:`C(y_j, y_i) = 1 - C(y_i, y_j)` and a diagonal of one half.
+    The labels `items` are ordered by ``bucket_order``, and the others go together
+    to a last bucket.
+    """
+    cdef intp_t n_rows = upper.shape[0], n_items = items.shape[0]
+    cdef intp_t row, label, other, pair, n_buckets
+    cdef int thread
+
+    ranking = np.empty((n_rows, n_labels), dtype=np.intp)
+    cdef intp_t[:, ::1] ranking_view = ranking
+
+    cdef float64_t[:, :, ::1] matrices = np.empty(
+        (n_threads, n_labels, n_labels), dtype=np.float64
+    )
+    cdef float64_t[:, :, ::1] work = np.empty(
+        (n_threads, 2, n_labels), dtype=np.float64
+    )
+    cdef intp_t[:, :, ::1] index_work = np.empty(
+        (n_threads, 4, n_labels), dtype=np.intp
+    )
+    # bucket_order reorders the items, so each row starts from a copy of them
+    cdef intp_t[:, ::1] items_work = np.empty((n_threads, n_items), dtype=np.intp)
+
+    for row in prange(n_rows, nogil=True, schedule="static", num_threads=n_threads):
+        thread = threadid()
+        pair = 0
+        for label in range(n_labels):
+            matrices[thread, label, label] = 0.5
+            ranking_view[row, label] = 0
+            for other in range(label + 1, n_labels):
+                matrices[thread, label, other] = upper[row, pair]
+                matrices[thread, other, label] = 1.0 - upper[row, pair]
+                # An in-place addition would make pair a reduction of the threads
+                # instead of a private variable of each row
+                pair = pair + 1
+        for label in range(n_items):
+            items_work[thread, label] = items[label]
+        n_buckets = bucket_order(
+            matrices[thread],
+            items_work[thread],
+            ranking_view[row],
+            work[thread],
+            index_work[thread],
+        )
+        if n_items < n_labels:
+            for label in range(n_labels):
+                if ranking_view[row, label] == 0:
+                    ranking_view[row, label] = n_buckets + 1
+    return ranking

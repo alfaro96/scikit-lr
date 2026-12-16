@@ -111,6 +111,7 @@ See the :ref:`reduction` section of the user guide for further details.
    LabelwiseLabelRanker
    MulticlassLabelRanker
    PairwiseLabelRanker
+   PairwisePartialLabelRanker
 
 :mod:`sklr.tree`: Decision trees
 --------------------------------

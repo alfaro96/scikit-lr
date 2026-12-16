@@ -5,9 +5,10 @@ Reduction to standard learning problems
 
 .. currentmodule:: sklr.reduction
 
-The rankers of :mod:`sklr.reduction` decompose label ranking into standard learning
-problems, such as classification or regression problems, solve each one
-with an estimator, and combine the predictions of the estimators into a ranking.
+The rankers of :mod:`sklr.reduction` decompose label ranking and partial label
+ranking into standard learning problems, such as classification or regression
+problems, solve each one with an estimator, and combine the predictions of the
+estimators into a ranking.
 The rankings follow the representation described in :ref:`ranking_representation`,
 with the notation of :ref:`ranking_notation`.
 
@@ -368,6 +369,17 @@ into a count of the pairs that each label wins. If ``sample_weight`` is passed t
 method, which :class:`~sklearn.neighbors.KNeighborsClassifier`, for instance, does
 not.
 
+A classifier may fail to fit a pair with few samples, for example
+:class:`~sklearn.calibration.CalibratedClassifierCV`, whose inner stratified
+cross-validation fails if both orders of the pair have fewer samples than folds, or
+if one of them has a single sample, which leaves a fold with a single order. By
+default, :meth:`~PairwiseLabelRanker.fit` raises the error. With
+``error_fallback="prior"``, it warns with a
+:class:`~sklearn.exceptions.FitFailedWarning` instead, and the pair gets a
+:class:`~sklearn.dummy.DummyClassifier` that predicts the relative frequency of each
+order in its training rankings, unless the classifier fails on all the pairs, in
+which case :meth:`~PairwiseLabelRanker.fit` raises a :class:`ValueError`.
+
 Complexity
 ~~~~~~~~~~
 
@@ -514,7 +526,151 @@ The example :ref:`sphx_glr_auto_examples_reduction_plot_multiclass_reduction.py`
 compares the sizes of the subsets of :class:`MulticlassLabelRanker` with
 :class:`PairwiseLabelRanker`.
 
+.. _pairwise_partial_label_ranking:
+
+Pairwise learning for partial label ranking
+-------------------------------------------
+
+:class:`PairwisePartialLabelRanker` implements the pairwise learning for partial
+label ranking of [alfaro_pairwise_2023]_, which extends the
+:ref:`pairwise comparison <pairwise_comparison>` to rankings with ties. Each pair of
+labels :math:`y_i` and :math:`y_j`, with :math:`i < j`, is a classification problem
+with three classes: whether :math:`y_i` is ahead of, tied with or behind :math:`y_j`
+in the ranking of an instance. The ranker fits a probabilistic classifier to each of
+the :math:`n(n - 1) / 2` pairs, and predicts the consensus bucket order of the
+probabilities of the classifiers:
+
+>>> import numpy as np
+>>> from sklr.reduction import PairwisePartialLabelRanker
+>>> X = [[0], [1], [2], [3], [4], [5]]
+>>> y = [[1, 1, 2], [1, 2, 2], [1, 2, 3], [np.nan, 1, 1], [2, np.nan, 1], [2, 2, 1]]
+>>> ranker = PairwisePartialLabelRanker(random_state=0).fit(X, y)
+>>> ranker.predict([[0.4], [2.6], [4.2]])
+array([[1, 1, 2],
+       [1, 2, 2],
+       [2, 2, 1]])
+
+The fitted classifiers are in :attr:`~PairwisePartialLabelRanker.estimators_`, one
+per pair in the order of :func:`numpy.triu_indices`. Their class ``1`` means that
+the first label of the pair is ahead, ``0`` that both labels are tied, and ``-1``
+that the first label is behind. The training rankings never put :math:`y_1` behind
+:math:`y_2`, so the classifier of the first pair only has the other two classes:
+
+>>> ranker.estimators_[0].classes_
+array([0, 1])
+
+The training rankings may have ties and be incomplete, as described in
+:ref:`pairwise_partial_incomplete_rankings`, and the predicted rankings are complete
+and may have ties. The ``n_jobs`` parameter fits the classifiers of the pairs, and
+predicts with them, in parallel.
+
+Consensus bucket order
+~~~~~~~~~~~~~~~~~~~~~~
+
+For an instance :math:`\boldsymbol{x}`, the classifier of :math:`y_i` and
+:math:`y_j` predicts the probabilities :math:`R_{ij}(\boldsymbol{x})`,
+:math:`E_{ij}(\boldsymbol{x})` and :math:`R_{ji}(\boldsymbol{x})` that :math:`y_i`
+is ahead of, tied with or behind :math:`y_j`, which give the entry
+
+.. math::
+
+    C(y_i, y_j) = R_{ij}(\boldsymbol{x}) + \frac{1}{2} E_{ij}(\boldsymbol{x})
+
+of the pair order matrix, equation (3) of [alfaro_pairwise_2023]_, with
+:math:`C(y_j, y_i) = 1 - C(y_i, y_j)` and :math:`C(y_i, y_i) = 1/2`. A tie counts
+one half for each label, so :math:`C(y_i, y_j)` is the expected preference of
+:math:`y_i` over :math:`y_j`. The predicted bucket order :math:`\hat\pi` is an
+approximate solution of the optimal bucket order problem of this matrix, which
+looks for the bucket order whose bucket matrix is closest to it. It is found as in
+:ref:`nearest neighbors <partial_label_ranking_neighbors>`, by the Bucket Pivot
+Algorithm :math:`\mathrm{LIA}_G^{\mathrm{MP2}}` of [aledo_utopia_2017]_ with the
+threshold :math:`\beta = 0.25`, which the
+:ref:`decision trees <partial_label_ranking_tree>` also use to aggregate the training
+rankings, here applied to the predictions of the classifiers, so the prediction is
+deterministic.
+
+.. _pairwise_partial_incomplete_rankings:
+
+Incomplete rankings
+~~~~~~~~~~~~~~~~~~~
+
+As in the :ref:`pairwise comparison <pairwise_incomplete_rankings>`, a training
+ranking says nothing about the relation between two labels unless it ranks both, so
+the classifier of each pair is fitted to the training rankings that rank its two
+labels, each weighted by its sample weight, and the other rankings are left out, as
+are those of zero weight.
+
+A relation that no ranking left for a pair shows is not a class of its classifier,
+and gets a probability of zero, as the relation ``-1`` of the first pair above. If
+all of them show the same relation, which some classifiers reject as a single
+class, the pair gets a :class:`~sklearn.dummy.DummyClassifier` that predicts it
+with probability ``1``. A pair that no ranking of positive weight ranks has no
+classifier: its entry of :attr:`~PairwisePartialLabelRanker.estimators_` is
+``None``, its entry of the pair order matrix is ``0.5``, and
+:meth:`~PairwisePartialLabelRanker.fit` warns about it with a :class:`UserWarning`.
+The labels that no ranking of positive weight ranks together with another label are
+tied in a last bucket, as explained in :ref:`labels_without_information`.
+
+Default estimator
+~~~~~~~~~~~~~~~~~
+
+With ``estimator=None``, the classifier of each pair is a
+:class:`~sklearn.tree.DecisionTreeClassifier` with its default parameters, which
+[alfaro_pairwise_2023]_ recommend for its balance between accuracy and time. Its
+splits only compare each feature with a threshold, so the scale of the features does
+not matter. The tree chooses the features of each split at random, so the
+``random_state`` parameter of the ranker gives the classifier of each pair its own
+seed, which replaces the ``random_state`` parameters of the estimator, and must be
+fixed to an integer for the results to be reproducible. A tree with pure leaves
+predicts probabilities of ``0`` and ``1``, so each entry of the pair order matrix is
+``0``, ``0.5`` or ``1``.
+
+Other estimators
+~~~~~~~~~~~~~~~~
+
+The ``estimator`` parameter takes any classifier with :term:`fit` and
+:term:`predict_proba` methods, which is cloned for each pair. A classifier without
+:term:`predict_proba`, such as :class:`~sklearn.svm.LinearSVC`, is rejected, and
+:class:`~sklearn.calibration.CalibratedClassifierCV` turns its decisions into
+probabilities, as for the support vector machine of the experiments of
+[alfaro_pairwise_2023]_. The classifier has to handle three classes, by itself or by
+decomposing them into binary problems. If ``sample_weight`` is passed to
+:meth:`~PairwisePartialLabelRanker.fit`, the classifier must accept it in its
+``fit`` method, which :class:`~sklearn.neighbors.KNeighborsClassifier`, for
+instance, does not.
+
+A classifier may fail to fit a pair with few samples, for example
+:class:`~sklearn.calibration.CalibratedClassifierCV`, whose inner stratified
+cross-validation fails if all the relations of the pair have fewer samples than
+folds, or if the pair shows two relations and one of them only once, which leaves a
+fold with a single relation, as may happen with incomplete rankings. By default,
+:meth:`~PairwisePartialLabelRanker.fit` raises the error. With
+``error_fallback="prior"``, it warns with a
+:class:`~sklearn.exceptions.FitFailedWarning` instead, and the pair gets a
+:class:`~sklearn.dummy.DummyClassifier` that predicts the relative frequency of each
+relation in its training rankings, unless the classifier fails on all the pairs, in
+which case :meth:`~PairwisePartialLabelRanker.fit` raises a :class:`ValueError`.
+
+Complexity
+~~~~~~~~~~
+
+The ranker fits :math:`n(n - 1) / 2` classifiers, the one of :math:`y_i` and
+:math:`y_j` on the :math:`N_{ij} \leq N` training rankings that rank both labels,
+as :class:`PairwiseLabelRanker` does. For each predicted sample, the classifiers
+predict three probabilities each, and the pair order matrix, the DANI indices and
+the Bucket Pivot Algorithm take :math:`O(n^2)` time, since each label becomes a
+pivot once and then updates the sums of at most :math:`n` labels.
+
+The example
+:ref:`sphx_glr_auto_examples_reduction_plot_pairwise_partial_label_ranking.py`
+compares the estimators of :class:`PairwisePartialLabelRanker` with the other
+partial label rankers.
+
 .. rubric:: References
+
+.. [alfaro_pairwise_2023] J. C. Alfaro, J. A. Aledo and J. A. Gámez, "Pairwise
+   learning for the partial label ranking problem", Pattern Recognition, vol. 140,
+   art. no. 109590, 2023.
 
 .. [brinker_reduction_2019] K. Brinker and E. Hüllermeier, "A reduction of label
    ranking to multiclass classification", in Machine Learning and Knowledge

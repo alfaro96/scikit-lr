@@ -39,3 +39,22 @@ def aggregate_batch(y, sample_weight, *, n_threads=1):
     return _bucket_pivot.aggregate_batch(
         y, sample_weight, max(1, min(n_threads, len(y)))
     )
+
+
+def aggregate_matrices_batch(upper, items, n_labels, *, n_threads=1):
+    """Find a consensus bucket order of some labels from each pair order matrix.
+
+    Each row of `upper`, of shape ``(n_rows, n_labels * (n_labels - 1) // 2)``,
+    holds the entries :math:`C(y_i, y_j)`, with :math:`i < j`, of a pair order
+    matrix, in the order of :func:`numpy.triu_indices`, and the other entries are
+    :math:`C(y_j, y_i) = 1 - C(y_i, y_j)` and one half on the diagonal. The labels
+    `items`, distinct and sorted, are ordered as in :func:`aggregate`, and the others
+    are tied in a last bucket. The rows are split among `n_threads` threads.
+    Returns the positions of the labels for each row, of shape
+    ``(n_rows, n_labels)``.
+    """
+    upper = np.ascontiguousarray(upper, dtype=np.float64)
+    items = np.ascontiguousarray(items, dtype=np.intp)
+    return _bucket_pivot.aggregate_matrices_batch(
+        upper, items, n_labels, max(1, min(n_threads, len(upper)))
+    )
