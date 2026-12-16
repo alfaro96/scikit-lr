@@ -2,13 +2,9 @@ import numpy as np
 import pytest
 from numpy.testing import assert_array_equal
 
-from sklr._distributions._extension import complete_rankings
-from sklr._distributions.tests._oracles import (
-    complete_ranking,
-    extensions,
-    kendall_distance,
-    random_rankings,
-)
+from sklr._distributions.mallows import complete_rankings
+from sklr._distributions.tests import _oracles
+from sklr.utils._testing import random_rankings
 
 
 def _random_center(n_labels, rng):
@@ -24,10 +20,10 @@ def test_complete_rankings_is_most_probable_extension(n_labels):
     for row in y:
         center = _random_center(n_labels, rng)
         completed = complete_rankings(row[np.newaxis], center)[0]
-        candidates = list(extensions(row))
+        candidates = list(_oracles.extensions(row))
         assert any(np.array_equal(completed, z) for z in candidates)
-        assert kendall_distance(completed, center) == min(
-            kendall_distance(z, center) for z in candidates
+        assert _oracles.kendall_distance(completed, center) == min(
+            _oracles.kendall_distance(z, center) for z in candidates
         )
 
 
@@ -37,7 +33,7 @@ def test_complete_rankings_proposition(n_labels):
     rng = np.random.RandomState(0)
     y = random_rankings(100, n_labels, missing=0.6, random_state=0)
     center = _random_center(n_labels, rng)
-    expected = np.array([complete_ranking(row, center) for row in y])
+    expected = np.array([_oracles.complete_ranking(row, center) for row in y])
     assert_array_equal(complete_rankings(y, center), expected)
 
 

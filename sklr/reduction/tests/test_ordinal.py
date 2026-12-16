@@ -37,7 +37,10 @@ def _naive_loss(X, coef, thresholds, likelihood, sample_weight, alpha):
     return (-log_likelihood + 0.5 * alpha * coef @ coef) / np.sum(sample_weight)
 
 
-def _random_problem(n_samples, n_features, n_classes, *, incomplete, random_state):
+def _random_likelihood_problem(
+    n_samples, n_features, n_classes, *, incomplete, random_state
+):
+    """Draw samples, the likelihood of each of their classes and sample weights."""
     rng = check_random_state(random_state)
     X = rng.normal(size=(n_samples, n_features))
     classes = rng.randint(n_classes, size=n_samples)
@@ -53,14 +56,15 @@ def _random_problem(n_samples, n_features, n_classes, *, incomplete, random_stat
 
 
 def _params(coef, thresholds):
+    """Pack the coefficients and the thresholds as the parameters of the solver."""
     return np.concatenate((coef, thresholds[:1], np.diff(thresholds)))
 
 
 @pytest.mark.parametrize("n_classes", [2, 3, 5])
 @pytest.mark.parametrize("incomplete", [False, True])
 def test_loss_grad(n_classes, incomplete):
-    """The loss matches the formula and its gradient the finite differences."""
-    X, likelihood, sample_weight = _random_problem(
+    """Check the loss and its gradient against the formula and finite differences."""
+    X, likelihood, sample_weight = _random_likelihood_problem(
         20, 3, n_classes, incomplete=incomplete, random_state=0
     )
     alpha = 1.4
@@ -79,6 +83,7 @@ def test_loss_grad(n_classes, incomplete):
     )
     loss, _ = _loss_grad(params, *args)
     expected = _naive_loss(X, coef, thresholds, likelihood, sample_weight, alpha)
+    # The loss adds up the same terms in another order
     assert_allclose(loss, expected, rtol=1e-12)
     error = check_grad(
         lambda p: _loss_grad(p, *args)[0], lambda p: _loss_grad(p, *args)[1], params
@@ -101,7 +106,7 @@ def _logistic_regression(alpha, **params):
 
 @pytest.mark.parametrize("alpha", [10.0, 1.0, 0.01])
 def test_two_classes_is_logistic_regression(alpha):
-    """With two classes, the model is the binary logistic regression."""
+    """Check that, with two classes, the model is the binary logistic regression."""
     rng = np.random.RandomState(0)
     X = rng.normal(size=(50, 3))
     y = (X @ [1.0, -2.0, 0.5] + rng.normal(size=50) > 0).astype(int)
@@ -110,7 +115,9 @@ def test_two_classes_is_logistic_regression(alpha):
     model.fit(X, y, sample_weight)
     expected = _logistic_regression(alpha, tol=1e-10, max_iter=1000)
     expected.fit(X, y, sample_weight)
-    # P(y <= 0) = expit(threshold + coef @ x) = 1 - expit(coef_ @ x + intercept_)
+    # P(y <= 0) = expit(threshold + coef @ x) = 1 - expit(coef_ @ x + intercept_).
+    # Both solvers stop at a small tolerance on the gradient, so the parameters
+    # agree up to the precision that it allows
     assert_allclose(model.coef_, -expected.coef_[0], rtol=1e-6)
     assert_allclose(model.thresholds_, -expected.intercept_, rtol=1e-6)
     assert_allclose(model.predict_proba(X), expected.predict_proba(X), atol=1e-8)
@@ -119,14 +126,15 @@ def test_two_classes_is_logistic_regression(alpha):
 @pytest.mark.parametrize("n_classes", [3, 4])
 @pytest.mark.parametrize("incomplete", [False, True])
 def test_fit_maximizes_likelihood(n_classes, incomplete):
-    """The fit reaches the optimum found by a naive optimizer of the objective."""
-    X, likelihood, sample_weight = _random_problem(
+    """Check that the fit reaches the optimum found by a naive optimizer."""
+    X, likelihood, sample_weight = _random_likelihood_problem(
         40, 2, n_classes, incomplete=incomplete, random_state=0
     )
     model = OrdinalLogisticRegression(tol=1e-10, max_iter=1000)
     model.fit_likelihood(X, likelihood, np.arange(n_classes), sample_weight)
 
     def objective(params):
+        """Compute the penalized mean negative log-likelihood of the parameters."""
         # The increments are kept positive by optimizing their logarithm
         coef = params[:2]
         thresholds = params[2] + np.concatenate(([0], np.cumsum(np.exp(params[3:]))))
@@ -141,9 +149,12 @@ def test_fit_maximizes_likelihood(n_classes, incomplete):
     loss = _naive_loss(
         X, model.coef_, model.thresholds_, likelihood, sample_weight, 1.0
     )
+    # The naive solver stops at a tolerance on the objective, so the model may be
+    # better than it, but not worse beyond the rounding of the sums
     assert loss <= naive.fun + 1e-9
     if not incomplete:
-        # The objective is convex with complete data, so the optimum is unique
+        # The objective is convex with complete data, so the optimum is unique, and
+        # the flat objective near it leaves the naive solver this far from it
         coef = naive.x[:2]
         thresholds = naive.x[2] + np.concatenate(([0], np.cumsum(np.exp(naive.x[3:]))))
         assert_allclose(model.coef_, coef, atol=1e-4)
@@ -151,7 +162,7 @@ def test_fit_maximizes_likelihood(n_classes, incomplete):
 
 
 def test_predict_proba():
-    """The probabilities of each sample sum to one and the thresholds are sorted."""
+    """Check that the probabilities sum to one and the thresholds are sorted."""
     rng = np.random.RandomState(0)
     X = rng.normal(size=(60, 2))
     y = np.digitize(X @ [1.0, 1.0] + rng.normal(size=60), [-1, 0, 1])
@@ -159,25 +170,32 @@ def test_predict_proba():
     proba = model.predict_proba(X)
     assert proba.shape == (60, 4)
     assert np.all(proba >= 0)
-    assert_allclose(proba.sum(axis=1), 1.0)
+    # The probabilities are differences of the cumulative ones, which telescope
+    # up to rounding errors
+    assert_allclose(proba.sum(axis=1), 1.0, rtol=1e-12)
     assert np.all(np.diff(model.thresholds_) >= 0)
     assert np.mean(model.predict(X) == y) > 0.5
 
 
 def test_uninformative_likelihood():
-    """A likelihood that is the same for all the classes keeps them equally likely."""
+    """Check that a likelihood equal for all the classes keeps them equally likely."""
     rng = np.random.RandomState(0)
     X = rng.normal(size=(10, 2))
     model = OrdinalLogisticRegression().fit_likelihood(
         X, np.full((10, 4), 0.3), np.arange(1, 5)
     )
-    assert_allclose(model.predict_proba(X), 0.25)
+    # The likelihood does not depend on the thresholds, which keep their initial
+    # values, the logits of the uniform cumulative probabilities, so the
+    # probabilities are uniform up to the rounding of the logistic function
+    assert_allclose(model.predict_proba(X), 0.25, rtol=1e-12)
 
 
 def test_unobserved_class():
-    """A class between two observed ones that is never observed gets no probability."""
+    """Check that a class never observed between two observed ones gets no mass."""
     rng = np.random.RandomState(0)
     X = rng.normal(size=(40, 1))
     y = np.where(X[:, 0] > 0, 2, 0)
     model = OrdinalLogisticRegression().fit_likelihood(X, np.eye(3)[y], np.arange(3))
+    # The threshold of the unobserved class keeps approaching the next one until
+    # the solver stops, so its probability is only close to zero
     assert_allclose(model.predict_proba(X)[:, 1], 0.0, atol=1e-6)

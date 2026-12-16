@@ -5,9 +5,11 @@ from functools import partial
 import numpy as np
 import pytest
 from scipy.stats import rankdata
+from sklearn.utils import get_tags
 from sklearn.utils.estimator_checks import (
     parametrize_with_checks as sklearn_parametrize_with_checks,
 )
+from sklearn.utils.validation import has_fit_parameter
 
 from sklr.base import is_label_ranker, is_partial_label_ranker
 from sklr.utils._sklearn_compat import _patch_enforce_estimator_tags_y
@@ -16,9 +18,10 @@ from sklr.utils._sklearn_compat import _patch_enforce_estimator_tags_y
 N_LABELS = 3
 
 
-def _enforce_estimator_tags_y(enforce_estimator_tags_y, estimator, y):
+def _enforce_estimator_tags_y(replaced, estimator, y):
     """Turn the target of a check into rankings if the estimator is a ranker.
 
+    Otherwise, the target is adapted by the `replaced` function of scikit-learn.
     The targets of the checks are class labels, mostly from zero to two, or real
     values. The labels of each ranking are sorted by the distance from the target
     of the sample to their index, so that each class gets a different ranking. The
@@ -29,13 +32,52 @@ def _enforce_estimator_tags_y(enforce_estimator_tags_y, estimator, y):
     """
     is_partial = is_partial_label_ranker(estimator)
     if not (is_label_ranker(estimator) or is_partial):
-        return enforce_estimator_tags_y(estimator, y)
+        return replaced(estimator, y)
     y = np.asarray(y, dtype=np.float64)
     if y.ndim == 2:
         y = y[:, 0]
     distances = np.abs(y[:, np.newaxis] - np.arange(N_LABELS))
     method = "dense" if is_partial else "ordinal"
     return rankdata(distances, method=method, axis=1).astype(np.intp)
+
+
+def _expected_failed_checks(estimator):
+    """Return the common checks that a ranker is expected to fail, with the reasons.
+
+    It is meant as the `expected_failed_checks` of :func:`parametrize_with_checks`
+    for the rankers of scikit-lr.
+    """
+    failed_checks = {}
+    if has_fit_parameter(estimator, "sample_weight"):
+        # The checks of sample weights build a target of classes 1 and 2 by hand,
+        # without adapting it to the tags of the estimator, so it is not a valid
+        # ranking
+        reason = "Builds a target that is not a ranking"
+        failed_checks |= {
+            "check_sample_weights_pandas_series": reason,
+            "check_sample_weights_not_an_array": reason,
+        }
+    if get_tags(estimator).input_tags.sparse:
+        # The checks of sparse data expect the prediction of an estimator with
+        # several outputs to have a single column, while a ranking has one per label
+        reason = "Expects predictions of shape (n, 1)"
+        failed_checks |= {
+            "check_estimator_sparse_array": reason,
+            "check_estimator_sparse_matrix": reason,
+        }
+    if getattr(estimator, "metric", None) == "precomputed":
+        # scikit-learn expects the first failure from its own neighbors estimators
+        # with precomputed distances. With sparse distances, scikit-learn also warns
+        # that those of the checks are not sorted by rows, which the tests turn into
+        # an error before the shape of the predictions is checked
+        unsorted = "EfficiencyWarning on unsorted sparse distances"
+        failed_checks |= {
+            "check_n_features_in_after_fitting": "Same as scikit-learn (FIXME)",
+            "check_estimator_sparse_tag": unsorted,
+            "check_estimator_sparse_array": unsorted,
+            "check_estimator_sparse_matrix": unsorted,
+        }
+    return failed_checks
 
 
 class _RankingCheck(partial):

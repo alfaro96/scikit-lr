@@ -13,21 +13,8 @@ import itertools
 from fractions import Fraction
 
 import numpy as np
-from sklearn.utils import check_random_state
 
 BETA = Fraction(1, 4)
-
-
-def random_partial_rankings(n_samples, n_labels, *, missing, random_state):
-    """Draw partial rankings, each label unranked with probability `missing`."""
-    rng = check_random_state(random_state)
-    y = rng.randint(1, n_labels + 1, size=(n_samples, n_labels)).astype(np.float64)
-    y[rng.rand(n_samples, n_labels) < missing] = np.nan
-    # Make the positions of the ranked labels dense from one again
-    for row in y:
-        is_ranked = ~np.isnan(row)
-        row[is_ranked] = np.unique(row[is_ranked], return_inverse=True)[1] + 1
-    return y
 
 
 def pair_order_matrix(y, sample_weight):
@@ -61,6 +48,7 @@ def utopian_matrix(matrix):
     """Compute the utopian matrix of a pair order matrix (Definition 1)."""
 
     def upsilon(x):
+        """Round an entry of the pair order matrix as Definition 1 does."""
         if x > Fraction(3, 4):
             return Fraction(1)
         if x >= Fraction(1, 4):
@@ -123,6 +111,7 @@ def lia_mp2(matrix, items, dani_index, *, pivot=None, multiple=True, second=True
         pivot = min(u for u in items if dani_index[u] == least)
 
     def side(pivots, u):
+        """Tell whether `u` goes left of, with or right of the `pivots`."""
         mean = sum(matrix[i][u] for i in pivots) / len(pivots)
         if mean < Fraction(1, 2) - BETA:
             return "L"
@@ -148,7 +137,7 @@ def lia_mp2(matrix, items, dani_index, *, pivot=None, multiple=True, second=True
     ]
 
 
-def aggregate(y, sample_weight=None):
+def aggregate_rankings(y, sample_weight=None):
     """Find the consensus bucket order of rankings, as positions of the labels.
 
     The labels with information are ordered by the Bucket Pivot Algorithm with the

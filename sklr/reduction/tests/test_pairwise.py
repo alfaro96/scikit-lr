@@ -1,36 +1,40 @@
 import itertools
-import warnings
+import re
 from fractions import Fraction
 
 import numpy as np
 import pytest
 from numpy.testing import assert_allclose, assert_array_equal
 from scipy.stats import rankdata
-from sklearn.base import BaseEstimator, ClassifierMixin
+from sklearn.base import clone
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.dummy import DummyClassifier
 from sklearn.exceptions import FitFailedWarning
 from sklearn.linear_model import LogisticRegression
 from sklearn.neighbors import KNeighborsClassifier
-from sklearn.svm import SVC, LinearSVC
+from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
 
-from sklr._aggregation.tests import _oracles
-from sklr._distributions.tests._oracles import random_rankings
-from sklr.dummy import DummyPartialLabelRanker
+from sklr._aggregation.tests import _oracles as _aggregation_oracles
+from sklr._distributions.tests import _oracles as _distributions_oracles
+from sklr.base import is_partial_label_ranker
+from sklr.dummy import DummyLabelRanker, DummyPartialLabelRanker
 from sklr.reduction import PairwiseLabelRanker, PairwisePartialLabelRanker
 from sklr.reduction._pairwise import _votes
-from sklr.utils._estimator_checks import parametrize_with_checks
+from sklr.utils._estimator_checks import (
+    _expected_failed_checks,
+    parametrize_with_checks,
+)
+from sklr.utils._testing import (
+    ClassifierSpy,
+    random_ranking_problem,
+    random_rankings,
+    ranker_id,
+)
 
-
-def _expected_failed_checks(estimator):
-    # The checks of sample weights build a target of classes 1 and 2 by hand,
-    # without adapting it to the tags of the estimator, so it is not a valid
-    # ranking
-    return {
-        "check_sample_weights_pandas_series": "Builds a target that is not a ranking",
-        "check_sample_weights_not_an_array": "Builds a target that is not a ranking",
-    }
+# The partial label ranker gets a seed, because its default estimator, a decision
+# tree, breaks the ties between its splits at random
+RANKERS = [PairwiseLabelRanker(), PairwisePartialLabelRanker(random_state=0)]
 
 
 @parametrize_with_checks(
@@ -46,17 +50,376 @@ def test_estimators(estimator, check):
     check(estimator)
 
 
-def _random_problem(n_samples, n_labels, *, missing, random_state):
-    """Draw rankings that depend on two features, possibly incomplete."""
-    rng = np.random.RandomState(random_state)
-    X = rng.normal(size=(n_samples, 2))
-    scores = X @ rng.normal(size=(2, n_labels)) + rng.normal(size=(n_samples, n_labels))
-    y = np.argsort(np.argsort(-scores, axis=1), axis=1) + 1.0
-    y[rng.rand(n_samples, n_labels) < missing] = np.nan
-    for row in y:
-        is_ranked = ~np.isnan(row)
-        row[is_ranked] = np.argsort(np.argsort(row[is_ranked])) + 1
+def _random_problem(ranker, n_samples, n_labels, *, missing=0.0, random_state=0):
+    """Draw a ranking problem for `ranker`, with ties for a partial label ranker."""
+    return random_ranking_problem(
+        n_samples,
+        n_labels,
+        ties=is_partial_label_ranker(ranker),
+        missing=missing,
+        random_state=random_state,
+    )
+
+
+def _missing_pairs_message(ranker, pairs):
+    """Build the warning of `ranker` about the pairs of labels without data."""
+    if is_partial_label_ranker(ranker):
+        effect = "their entry of the pair order matrix is 0.5."
+    else:
+        effect = (
+            "the labels of each of them are predicted ahead of each other with "
+            "probability 0.5."
+        )
+    return (
+        f"No training ranking of positive weight ranks the pairs of labels {pairs}, "
+        f"so {effect}"
+    )
+
+
+def _pair_order_matrices(upper, n_labels):
+    """Complete the pair order matrix of each sample from its upper triangle."""
+    matrices = np.full((len(upper), n_labels, n_labels), 0.5)
+    i, j = np.triu_indices(n_labels, k=1)
+    matrices[:, i, j] = upper
+    matrices[:, j, i] = 1 - upper
+    return matrices
+
+
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
+def test_pair_training_data(ranker):
+    """Check that each pair is fitted to how the samples of positive weight rank it."""
+    n_labels = 4
+    X, y = _random_problem(ranker, 50, n_labels, missing=0.3)
+    sample_weight = np.random.RandomState(1).uniform(0.0, 2.0, size=50)
+    sample_weight[:4] = 0.0
+    ranker = clone(ranker).set_params(estimator=ClassifierSpy())
+    ranker.fit(X, y, sample_weight)
+    pairs = list(itertools.combinations(range(n_labels), 2))
+    assert len(ranker.estimators_) == len(pairs)
+    for (i, j), estimator in zip(pairs, ranker.estimators_):
+        rows = [
+            s
+            for s in range(50)
+            if not np.isnan(y[s, i]) and not np.isnan(y[s, j]) and sample_weight[s] > 0
+        ]
+        # The class is 1 if the first label is ahead, 0 if both are tied and -1
+        # if the first label is behind
+        targets = [np.sign(y[s, j] - y[s, i]) for s in rows]
+        assert_array_equal(estimator.X_, X[rows])
+        assert_array_equal(estimator.y_, targets)
+        assert_array_equal(estimator.sample_weight_, sample_weight[rows])
+    if is_partial_label_ranker(ranker):
+        # The rankings have ties, so some pair is fitted to the three relations
+        assert any(len(estimator.classes_) == 3 for estimator in ranker.estimators_)
+
+
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
+def test_samples_without_sample_weight(ranker):
+    """Check that, without sample weights, the estimators are fitted without them."""
+    X, y = _random_problem(ranker, 30, 3)
+    ranker = clone(ranker).set_params(estimator=ClassifierSpy()).fit(X, y)
+    for estimator in ranker.estimators_:
+        assert estimator.sample_weight_ is None
+        assert len(estimator.X_) == 30
+
+
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
+def test_uninformative_rankings_are_ignored(ranker):
+    """Check that rankings of fewer than two labels do not change the estimators."""
+    X, y = _random_problem(ranker, 40, 4, missing=0.3)
+    expected = clone(ranker).fit(X, y)._predict_pair_order(X)
+    rng = np.random.RandomState(1)
+    X_extra = rng.normal(size=(6, 2))
+    y_extra = np.full((6, 4), np.nan)
+    y_extra[:3, 1] = 1.0
+    extended = clone(ranker).fit(np.vstack((X, X_extra)), np.vstack((y, y_extra)))
+    assert_array_equal(extended._predict_pair_order(X), expected)
+
+
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
+def test_pair_without_data(ranker):
+    """Check that a pair never ranked together gets no estimator and one half."""
+    X, y = _random_problem(ranker, 40, 3)
+    # The first and the last labels are never ranked together
+    y[:20, 0] = np.nan
+    y[20:, 2] = np.nan
+    y[:20, 1:] = rankdata(y[:20, 1:], method="dense", axis=1)
+    y[20:, :2] = rankdata(y[20:, :2], method="dense", axis=1)
+    warn_msg = _missing_pairs_message(ranker, [(0, 2)])
+    with pytest.warns(UserWarning, match=re.escape(warn_msg)):
+        ranker = clone(ranker).fit(X, y)
+    assert ranker.estimators_[1] is None
+    assert_array_equal(ranker._predict_pair_order(X)[:, 1], 0.5)
+
+
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
+def test_label_never_ranked(ranker):
+    """Check that a label never ranked gets one half for each of its pairs.
+
+    The label ranker gives it half a vote from each other label, and the partial
+    label ranker ties it in the last bucket.
+    """
+    X, y = _random_problem(ranker, 30, 3)
+    y = np.column_stack((y, np.full(30, np.nan)))
+    warn_msg = _missing_pairs_message(ranker, [(0, 3), (1, 3), (2, 3)])
+    with pytest.warns(UserWarning, match=re.escape(warn_msg)):
+        ranker = clone(ranker).fit(X, y)
+    upper = ranker._predict_pair_order(X)
+    # The pairs of the last label are the last of each row of the upper triangle
+    assert_array_equal(upper[:, [2, 4, 5]], 0.5)
+    if is_partial_label_ranker(ranker):
+        y_pred = ranker.predict(X)
+        assert np.all(y_pred[:, 3] == y_pred[:, :3].max(axis=1) + 1)
+    else:
+        assert_array_equal(_votes(upper, 4)[:, 3], 1.5)
+
+
+@pytest.mark.parametrize(
+    "ranker, ranking, expected",
+    [
+        pytest.param(
+            PairwiseLabelRanker(), [1, 2, 3], [1.0, 1.0, 1.0], id="label-ahead"
+        ),
+        pytest.param(
+            PairwiseLabelRanker(), [3, 1, 2], [0.0, 0.0, 1.0], id="label-behind"
+        ),
+        pytest.param(
+            PairwisePartialLabelRanker(random_state=0),
+            [1, 2, 2],
+            [1.0, 1.0, 0.5],
+            id="partial-ahead",
+        ),
+        pytest.param(
+            PairwisePartialLabelRanker(random_state=0),
+            [2, 2, 1],
+            [0.5, 0.0, 0.0],
+            id="partial-tied",
+        ),
+    ],
+)
+def test_pair_with_one_relation(ranker, ranking, expected):
+    """Check that a pair always ranked in the same way predicts that relation."""
+    X = np.random.RandomState(0).normal(size=(30, 2))
+    y = np.tile(np.array(ranking, dtype=np.float64), (30, 1))
+    # The only ranking that reverses the others has no weight
+    y[0] = y[0].max() + 1 - y[0]
+    sample_weight = np.ones(30)
+    sample_weight[0] = 0.0
+    ranker = clone(ranker).fit(X, y, sample_weight)
+    assert_array_equal(ranker._predict_pair_order(X), np.tile(expected, (30, 1)))
+    assert_array_equal(ranker.predict(X), np.tile(ranking, (30, 1)))
+
+
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
+def test_estimator_without_sample_weight(ranker):
+    """Check that sample weights require an estimator that supports them."""
+    X, y = _random_problem(ranker, 20, 3)
+    estimator = KNeighborsClassifier()
+    ranker = clone(ranker).set_params(estimator=estimator)
+    err_msg = f"The estimator {estimator!r} does not support sample weights."
+    with pytest.raises(ValueError, match=re.escape(err_msg)):
+        ranker.fit(X, y, np.ones(20))
+    # Without sample weights, it is fitted
+    ranker.fit(X, y)
+
+
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
+@pytest.mark.parametrize(
+    "estimator, atol",
+    [
+        # The solver stops at a tolerance on the gradient, so the models agree up
+        # to the precision that it allows
+        (LogisticRegression(tol=1e-10), 1e-6),
+        # The splits of a tree only depend on the total weight of its samples
+        (DecisionTreeClassifier(), 0.0),
+    ],
+    ids=["logistic_regression", "decision_tree"],
+)
+@pytest.mark.parametrize("missing", [0.0, 0.3])
+def test_integer_sample_weight_repeats_samples(ranker, estimator, atol, missing):
+    """Check that an integer sample weight is the same as repeating the sample."""
+    X, y = _random_problem(ranker, 40, 4, missing=missing)
+    sample_weight = np.random.RandomState(1).randint(0, 3, size=40)
+    ranker = clone(ranker).set_params(estimator=estimator, random_state=0)
+    weighted = clone(ranker).fit(X, y, sample_weight)
+    repeated = clone(ranker).fit(
+        np.repeat(X, sample_weight, axis=0), np.repeat(y, sample_weight, axis=0)
+    )
+    assert_allclose(
+        weighted._predict_pair_order(X),
+        repeated._predict_pair_order(X),
+        rtol=0,
+        atol=atol,
+    )
+
+
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
+@pytest.mark.parametrize("n_jobs", [2, -1])
+def test_n_jobs(ranker, n_jobs):
+    """Check that the number of jobs does not change the predictions."""
+    X, y = _random_problem(ranker, 60, 5, missing=0.3)
+    expected = clone(ranker).fit(X, y)
+    parallel = clone(ranker).set_params(n_jobs=n_jobs).fit(X, y)
+    assert_array_equal(parallel._predict_pair_order(X), expected._predict_pair_order(X))
+    assert_array_equal(parallel.predict(X), expected.predict(X))
+
+
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
+def test_dtypes(ranker):
+    """Check that float32 data gives the same predictions as float64 data."""
+    X, y = _random_problem(ranker, 60, 5, missing=0.3)
+    expected = clone(ranker).fit(X, y).predict(X)
+    X32 = X.astype(np.float32)
+    assert_array_equal(clone(ranker).fit(X32, y).predict(X32), expected)
+
+
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
+def test_random_state(ranker):
+    """Check that each pair gets its own seed, so that the results are reproducible.
+
+    The seeds replace that of the estimator, which is left unchanged, and do not
+    depend on the number of jobs.
+    """
+    X, y = _random_problem(ranker, 60, 4, missing=0.3)
+    estimator = DecisionTreeClassifier(max_features=1, random_state=42)
+    ranker = clone(ranker).set_params(estimator=estimator, random_state=0)
+    first = clone(ranker).fit(X, y)
+    seeds = [estimator.random_state for estimator in first.estimators_]
+    assert all(isinstance(seed, int) for seed in seeds)
+    assert len(set(seeds)) == len(seeds)
+    second = clone(ranker).set_params(n_jobs=2).fit(X, y)
+    assert seeds == [estimator.random_state for estimator in second.estimators_]
+    assert_array_equal(first._predict_pair_order(X), second._predict_pair_order(X))
+    assert_array_equal(first.predict(X), second.predict(X))
+    other = clone(ranker).set_params(random_state=1).fit(X, y)
+    assert seeds != [estimator.random_state for estimator in other.estimators_]
+    assert estimator.random_state == 42
+
+
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
+def test_predict_invariances(ranker):
+    """Check that the order of the samples and of the labels does not matter.
+
+    The prediction does not depend on the order of the training samples, and the
+    pair order matrix of permuted labels is the permuted one. A logistic regression
+    finds the same model of a pair whose classes are swapped, while a tree could
+    break the ties between its splits differently.
+    """
+    X, y = _random_problem(ranker, 60, 4)
+    X_test = np.random.RandomState(1).normal(size=(30, 2))
+    ranker = clone(ranker).set_params(estimator=LogisticRegression())
+    expected = clone(ranker).fit(X, y)
+    y_pred = expected.predict(X_test)
+
+    rng = np.random.RandomState(2)
+    samples = rng.permutation(len(X))
+    assert_array_equal(
+        clone(ranker).fit(X[samples], y[samples]).predict(X_test), y_pred
+    )
+    labels = rng.permutation(y.shape[1])
+    permuted = clone(ranker).fit(X, y[:, labels])
+    matrices = _pair_order_matrices(expected._predict_pair_order(X_test), 4)
+    # The solver adds up the samples of a swapped pair in another order, so the
+    # entries agree up to rounding errors
+    assert_allclose(
+        _pair_order_matrices(permuted._predict_pair_order(X_test), 4),
+        matrices[:, labels][:, :, labels],
+        rtol=0,
+        atol=1e-12,
+    )
+    if not is_partial_label_ranker(ranker):
+        # The ties of the votes would be broken in the order of the labels, but
+        # these random samples leave none. The Bucket Pivot Algorithm of the
+        # partial label ranker breaks the ties of its pivots in that order too,
+        # which they do not avoid
+        assert_array_equal(permuted.predict(X_test), y_pred[:, labels])
+
+
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
+@pytest.mark.parametrize("n_labels", [3, 5])
+def test_learns_rankings(ranker, n_labels):
+    """Check that the rankings of a linear model of the features are learned."""
+    X, y = _random_problem(ranker, 400, n_labels)
+    ranker = clone(ranker).set_params(estimator=LogisticRegression())
+    ranker.fit(X[:300], y[:300])
+    if is_partial_label_ranker(ranker):
+        dummy = DummyPartialLabelRanker()
+    else:
+        dummy = DummyLabelRanker()
+    dummy.fit(X[:300], y[:300])
+    # The rankers score at least 0.24 more than the consensus of these rankings,
+    # so a margin of 0.15 checks that they learn from the features
+    assert ranker.score(X[300:], y[300:]) > dummy.score(X[300:], y[300:]) + 0.15
+
+
+def _pairs_with_few_samples(ranker, n_first):
+    """Draw rankings whose pairs with the third label show each order only twice.
+
+    The first `n_first` rankings only rank the first two labels, and show each
+    relation of the pair (ahead and behind, and tied for a partial label ranker)
+    the same number of times, and the last four are complete. A calibrated
+    classifier with a five-fold stratified cross-validation cannot be fitted to
+    the pairs with the third label, of four samples.
+    """
+    if is_partial_label_ranker(ranker):
+        partial = [[1, 1, np.nan], [1, 2, np.nan], [2, 1, np.nan]]
+    else:
+        partial = [[1, 2, np.nan], [2, 1, np.nan]]
+    complete = [[1, 2, 3], [3, 2, 1], [1, 2, 3], [3, 2, 1]]
+    y = np.array(partial * (n_first // len(partial)) + complete, dtype=np.float64)
+    X = np.random.RandomState(0).rand(len(y), 2)
     return X, y
+
+
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
+def test_error_fallback_raise(ranker):
+    """Check that, by default, the error of the estimator of a pair is raised."""
+    X, y = _pairs_with_few_samples(ranker, 18)
+    ranker = clone(ranker).set_params(estimator=CalibratedClassifierCV(SVC()))
+    err_msg = "Cannot have number of splits n_splits=5 greater than the number of"
+    with pytest.raises(ValueError, match=re.escape(err_msg)):
+        ranker.fit(X, y)
+
+
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
+def test_error_fallback_prior(ranker):
+    """Check that the pairs whose estimator fails predict the prior of each class."""
+    X, y = _pairs_with_few_samples(ranker, 18)
+    ranker = clone(ranker).set_params(
+        estimator=CalibratedClassifierCV(SVC()), error_fallback="prior"
+    )
+    warn_msg = (
+        "The estimator failed to fit the pairs of labels [(0, 2), (1, 2)], so they "
+        "predict the relative frequency of each class in their training data."
+    )
+    with pytest.warns(FitFailedWarning, match=re.escape(warn_msg)):
+        ranker.fit(X, y)
+    assert isinstance(ranker.estimators_[0], CalibratedClassifierCV)
+    for estimator in ranker.estimators_[1:]:
+        assert isinstance(estimator, DummyClassifier)
+        assert estimator.strategy == "prior"
+        assert_array_equal(estimator.class_prior_, [0.5, 0.5])
+    # The pair that the estimator fits is the same as without the fallback
+    target = np.sign(y[:, 1] - y[:, 0]).astype(np.intp)
+    expected = CalibratedClassifierCV(SVC()).fit(X, target)
+    assert_array_equal(
+        ranker.estimators_[0].predict_proba(X), expected.predict_proba(X)
+    )
+
+
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
+def test_error_fallback_all_fail(ranker):
+    """Check that the estimator has to fit some pair, even with the fallback."""
+    X, y = _pairs_with_few_samples(ranker, 0)
+    ranker = clone(ranker).set_params(
+        estimator=CalibratedClassifierCV(SVC()), error_fallback="prior"
+    )
+    err_msg = (
+        "The estimator failed to fit all the 3 pairs of labels with more than one "
+        "class."
+    )
+    with pytest.raises(ValueError, match=re.escape(err_msg)):
+        ranker.fit(X, y)
 
 
 def _naive_votes(proba, n_labels):
@@ -75,79 +438,15 @@ def _naive_votes(proba, n_labels):
     return votes
 
 
-def _naive_ranking(votes):
-    """Sort the labels by decreasing votes, the smallest index first on ties."""
-    order = sorted(range(len(votes)), key=lambda label: (-votes[label], label))
-    ranking = np.empty(len(votes), dtype=np.intp)
-    ranking[order] = np.arange(1, len(votes) + 1)
-    return ranking
-
-
-class _PairSpy(ClassifierMixin, BaseEstimator):
-    """Classifier that keeps its training data and predicts the prior of class 1."""
-
-    def fit(self, X, y, sample_weight=None):
-        self.X_, self.y_, self.sample_weight_ = X, y, sample_weight
-        self.classes_ = np.unique(y)
-        self.prior_ = np.mean(y == 1)
-        return self
-
-    def predict_proba(self, X):
-        proba = np.tile([1 - self.prior_, self.prior_], (len(X), 1))
-        return proba[:, np.isin([0, 1], self.classes_)]
-
-
-def test_pairwise_training_data():
-    """Each pair is fitted to the samples of positive weight that rank both labels."""
-    n_labels = 4
-    X, y = _random_problem(40, n_labels, missing=0.4, random_state=0)
-    sample_weight = np.random.RandomState(1).uniform(0.0, 2.0, size=40)
-    sample_weight[:4] = 0.0
-    ranker = PairwiseLabelRanker(_PairSpy()).fit(X, y, sample_weight)
-    pairs = list(itertools.combinations(range(n_labels), 2))
-    assert len(ranker.estimators_) == len(pairs)
-    for (i, j), estimator in zip(pairs, ranker.estimators_):
-        rows = [
-            s
-            for s in range(40)
-            if not np.isnan(y[s, i]) and not np.isnan(y[s, j]) and sample_weight[s] > 0
-        ]
-        targets = [int(y[s, i] < y[s, j]) for s in rows]
-        assert_allclose(estimator.X_, X[rows])
-        assert_array_equal(estimator.y_, targets)
-        assert_allclose(estimator.sample_weight_, sample_weight[rows])
-
-
-def test_samples_without_sample_weight():
-    """Without sample weights, the estimators are fitted without them."""
-    X, y = _random_problem(30, 3, missing=0.0, random_state=0)
-    ranker = PairwiseLabelRanker(_PairSpy()).fit(X, y)
-    for estimator in ranker.estimators_:
-        assert estimator.sample_weight_ is None
-        assert len(estimator.X_) == 30
-
-
 @pytest.mark.parametrize("n_labels", [2, 3, 5])
 def test_votes(n_labels):
-    """The votes sum the valued preference relation, and add up to the pairs."""
+    """Check that the votes sum the valued preference relation, as many as pairs."""
     n_pairs = n_labels * (n_labels - 1) // 2
     proba = np.random.RandomState(0).rand(20, n_pairs)
     votes = _votes(proba, n_labels)
-    assert_allclose(votes, _naive_votes(proba, n_labels))
-    assert_allclose(votes.sum(axis=1), n_pairs)
-
-
-@pytest.mark.parametrize("missing", [0.0, 0.3])
-def test_predict_sorts_votes(missing):
-    """The prediction sorts the labels by the votes of the fitted estimators."""
-    n_labels = 5
-    X, y = _random_problem(60, n_labels, missing=missing, random_state=0)
-    ranker = PairwiseLabelRanker().fit(X, y)
-    proba = np.column_stack(
-        [estimator.predict_proba(X)[:, 1] for estimator in ranker.estimators_]
-    )
-    expected = [_naive_ranking(votes) for votes in _naive_votes(proba, n_labels)]
-    assert_array_equal(ranker.predict(X), expected)
+    # The votes add up the same probabilities in another order
+    assert_allclose(votes, _naive_votes(proba, n_labels), rtol=1e-12)
+    assert_allclose(votes.sum(axis=1), n_pairs, rtol=1e-12)
 
 
 def _random_distribution(n_labels, rng):
@@ -159,7 +458,7 @@ def _random_distribution(n_labels, rng):
 
 
 def _pairwise_marginals(rankings, proba):
-    """Probability that the first label of each pair i < j is ahead of the second."""
+    """Compute the probability that the first label of each pair i < j is ahead."""
     i, j = np.triu_indices(rankings.shape[1], k=1)
     return proba @ (rankings[:, i] < rankings[:, j])
 
@@ -167,7 +466,7 @@ def _pairwise_marginals(rankings, proba):
 @pytest.mark.parametrize("n_labels", [2, 3, 4, 5])
 @pytest.mark.parametrize("seed", range(10))
 def test_voting_minimizes_expected_spearman_distance(n_labels, seed):
-    """Theorem 3 of [hullermeier_label_2008], by brute force over all the rankings.
+    """Check Theorem 3 of [hullermeier_label_2008] by brute force over the rankings.
 
     With the true pairwise probabilities, the ranking of the votes minimizes the
     expected sum of squared differences of the positions, and the expected
@@ -175,191 +474,62 @@ def test_voting_minimizes_expected_spearman_distance(n_labels, seed):
     """
     rankings, proba = _random_distribution(n_labels, np.random.RandomState(seed))
     votes = _votes(_pairwise_marginals(rankings, proba)[np.newaxis], n_labels)[0]
-    assert_allclose(n_labels - votes, proba @ rankings)
+    # Lemma 3 holds up to the rounding of the sums of the probabilities
+    assert_allclose(n_labels - votes, proba @ rankings, rtol=1e-12)
     expected_loss = [
         proba @ np.sum((rankings - candidate) ** 2, axis=1) for candidate in rankings
     ]
     ranking = rankdata(-votes, method="ordinal")
     loss = proba @ np.sum((rankings - ranking) ** 2, axis=1)
+    # The losses of rankings that tie are equal up to rounding errors
     assert loss <= min(expected_loss) + 1e-12
 
 
 @pytest.mark.parametrize("n_labels", [3, 4, 6])
 def test_voting_on_frequencies_is_borda(n_labels):
-    """Section 5.4 of [hullermeier_label_2008]: voting on frequencies is Borda."""
+    """Check Section 5.4 of [hullermeier_label_2008]: voting on frequencies is Borda."""
     # The frequencies are multiples of 1 / 16, so the votes are exact and the
     # ties of the Borda count are ties of the votes
-    rankings = random_rankings(16, n_labels, missing=0.0, random_state=0)
+    rankings = random_rankings(16, n_labels, random_state=0)
     frequencies = _pairwise_marginals(rankings, np.full(16, 1 / 16))
     votes = _votes(frequencies[np.newaxis], n_labels)[0]
     borda = np.sum(n_labels - rankings, axis=0)
     assert_array_equal(votes * 16, borda)
     ranking = rankdata(-votes, method="ordinal")
-    assert_array_equal(ranking, _naive_ranking(borda))
+    assert_array_equal(ranking, _distributions_oracles.rank_by_scores(borda))
 
 
-def test_equal_votes_keep_the_order_of_the_labels():
-    X, y = _random_problem(30, 4, missing=0.0, random_state=0)
+@pytest.mark.parametrize("missing", [0.0, 0.3])
+def test_label_ranker_predict_oracle(missing):
+    """Check that the prediction sorts the labels by the votes of the estimators."""
+    n_labels = 5
+    X, y = random_ranking_problem(60, n_labels, missing=missing, random_state=0)
+    ranker = PairwiseLabelRanker().fit(X, y)
+    proba = np.column_stack(
+        [estimator.predict_proba(X)[:, 1] for estimator in ranker.estimators_]
+    )
+    expected = [
+        _distributions_oracles.rank_by_scores(votes)
+        for votes in _naive_votes(proba, n_labels)
+    ]
+    assert_array_equal(ranker.predict(X), expected)
+
+
+def test_label_ranker_equal_votes_keep_the_order_of_the_labels():
+    """Check that labels with the same votes are ranked by their index."""
+    X, y = random_ranking_problem(30, 4, random_state=0)
     ranker = PairwiseLabelRanker(DummyClassifier(strategy="uniform")).fit(X, y)
     # The uniform strategy predicts a probability of 0.5 for both classes
     assert_array_equal(ranker.predict(X), np.tile([1, 2, 3, 4], (30, 1)))
 
 
-def test_pair_without_data():
-    """A pair never ranked together gets no estimator and votes 0.5 each way."""
-    X, y = _random_problem(40, 3, missing=0.0, random_state=0)
-    # The first and the last labels are never ranked together
-    y[:20, 0] = np.nan
-    y[20:, 2] = np.nan
-    y[:20, 1:] = rankdata(y[:20, 1:], axis=1)
-    y[20:, :2] = rankdata(y[20:, :2], axis=1)
-    with pytest.warns(UserWarning, match=r"the pairs of labels \[\(0, 2\)\]"):
-        ranker = PairwiseLabelRanker().fit(X, y)
-    assert ranker.estimators_[1] is None
-    assert_allclose(ranker._predict_pairwise_proba(X)[:, 1], 0.5)
-
-
-def test_label_never_ranked():
-    """A label never ranked gets half a vote from each other label."""
-    X, y = _random_problem(30, 3, missing=0.0, random_state=0)
-    y = np.column_stack((y, np.full(30, np.nan)))
-    with pytest.warns(UserWarning, match=r"\[\(0, 3\), \(1, 3\), \(2, 3\)\]"):
-        ranker = PairwiseLabelRanker().fit(X, y)
-    assert_allclose(_votes(ranker._predict_pairwise_proba(X), 4)[:, 3], 1.5)
-
-
-def test_pair_with_one_order():
-    """A pair always ordered in the same way is predicted in that order."""
-    X, y = _random_problem(30, 3, missing=0.0, random_state=0)
-    # The first label is always ahead of the last one
-    y[:, [0, 2]] = np.sort(y[:, [0, 2]], axis=1)
-    sample_weight = np.ones(30)
-    # The only sample with the last label ahead has no weight
-    y[0] = [3, 2, 1]
-    sample_weight[0] = 0.0
-    ranker = PairwiseLabelRanker().fit(X, y, sample_weight)
-    assert_allclose(ranker._predict_pairwise_proba(X)[:, 1], 1.0)
-    y[:, [0, 2]] = y[:, [2, 0]]
-    ranker = PairwiseLabelRanker().fit(X, y, sample_weight)
-    assert_allclose(ranker._predict_pairwise_proba(X)[:, 1], 0.0)
-
-
-def test_uninformative_rankings_are_ignored():
-    """Rankings of fewer than two labels do not change the estimators."""
-    X, y = _random_problem(40, 4, missing=0.3, random_state=0)
-    ranker = PairwiseLabelRanker().fit(X, y)
-    rng = np.random.RandomState(1)
-    X_extra = rng.normal(size=(6, 2))
-    y_extra = np.full((6, 4), np.nan)
-    y_extra[:3, 1] = 1.0
-    extended = PairwiseLabelRanker().fit(
-        np.vstack((X, X_extra)), np.vstack((y, y_extra))
-    )
-    for estimator, expected in zip(extended.estimators_, ranker.estimators_):
-        assert_allclose(estimator.coef_, expected.coef_)
-        assert_allclose(estimator.intercept_, expected.intercept_)
-
-
-def test_rankings_with_ties():
-    X, y = _random_problem(20, 3, missing=0.0, random_state=0)
+def test_label_ranker_rankings_with_ties():
+    """Check that the label ranker rejects rankings with ties."""
+    X, y = random_ranking_problem(20, 3, random_state=0)
     y[0] = [1, 1, 2]
-    with pytest.raises(ValueError, match="Expected rankings without ties in y"):
+    err_msg = "Expected rankings without ties in y, got y[0] = [1. 1. 2.]."
+    with pytest.raises(ValueError, match=re.escape(err_msg)):
         PairwiseLabelRanker().fit(X, y)
-
-
-def test_estimator_without_predict_proba():
-    X, y = _random_problem(20, 3, missing=0.0, random_state=0)
-    with pytest.raises(ValueError, match="The 'estimator' parameter"):
-        PairwiseLabelRanker(LinearSVC()).fit(X, y)
-
-
-def test_estimator_without_sample_weight():
-    X, y = _random_problem(20, 3, missing=0.0, random_state=0)
-    with pytest.raises(ValueError, match="does not support sample weights"):
-        PairwiseLabelRanker(KNeighborsClassifier()).fit(X, y, np.ones(20))
-    # Without sample weights, it is fitted
-    PairwiseLabelRanker(KNeighborsClassifier()).fit(X, y)
-
-
-@pytest.mark.parametrize("missing", [0.0, 0.3])
-def test_integer_sample_weight_repeats_samples(missing):
-    X, y = _random_problem(30, 4, missing=missing, random_state=0)
-    sample_weight = np.random.RandomState(1).randint(0, 3, size=30)
-    estimator = LogisticRegression(tol=1e-10)
-    weighted = PairwiseLabelRanker(estimator).fit(X, y, sample_weight)
-    repeated = PairwiseLabelRanker(estimator).fit(
-        np.repeat(X, sample_weight, axis=0), np.repeat(y, sample_weight, axis=0)
-    )
-    # The solver stops at a tolerance on the gradient, so the models agree up to
-    # the precision that it allows
-    assert_allclose(
-        weighted._predict_pairwise_proba(X),
-        repeated._predict_pairwise_proba(X),
-        atol=1e-6,
-    )
-
-
-def test_n_jobs_and_dtype():
-    """The predictions are the same with several jobs and with float32 data."""
-    X, y = _random_problem(40, 4, missing=0.3, random_state=0)
-    expected = PairwiseLabelRanker().fit(X, y).predict(X)
-    parallel = PairwiseLabelRanker(n_jobs=2).fit(X, y)
-    assert_array_equal(parallel.predict(X), expected)
-    X32 = X.astype(np.float32)
-    assert_array_equal(PairwiseLabelRanker().fit(X32, y).predict(X32), expected)
-
-
-def test_random_state_of_the_estimator():
-    X, y = _random_problem(40, 4, missing=0.3, random_state=0)
-    estimator = DecisionTreeClassifier(max_features=1, random_state=0)
-    first = PairwiseLabelRanker(estimator).fit(X, y)
-    second = PairwiseLabelRanker(estimator, n_jobs=2).fit(X, y)
-    assert_allclose(first._predict_pairwise_proba(X), second._predict_pairwise_proba(X))
-
-
-@pytest.mark.parametrize("n_labels", [2, 5])
-def test_learns_rankings(n_labels):
-    """The rankings of a linear model of the features are learned well."""
-    X, y = _random_problem(300, n_labels, missing=0.0, random_state=0)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        ranker = PairwiseLabelRanker().fit(X[:200], y[:200])
-    baseline = PairwiseLabelRanker(DummyClassifier()).fit(X[:200], y[:200])
-    assert ranker.score(X[200:], y[200:]) > baseline.score(X[200:], y[200:]) + 0.2
-
-
-# PairwisePartialLabelRanker
-
-
-def _random_partial_problem(n_samples, n_labels, *, missing, random_state):
-    """Draw bucket orders that depend on two features, possibly incomplete.
-
-    The scores of the labels are rounded, so that close labels are tied.
-    """
-    rng = np.random.RandomState(random_state)
-    X = rng.normal(size=(n_samples, 2))
-    scores = X @ rng.normal(size=(2, n_labels)) + rng.normal(size=(n_samples, n_labels))
-    y = np.empty((n_samples, n_labels))
-    for row, score in zip(y, np.round(scores)):
-        row[:] = np.unique(-score, return_inverse=True)[1] + 1
-    y[rng.rand(n_samples, n_labels) < missing] = np.nan
-    for row in y:
-        is_ranked = ~np.isnan(row)
-        row[is_ranked] = np.unique(row[is_ranked], return_inverse=True)[1] + 1
-    return X, y
-
-
-class _RelationSpy(ClassifierMixin, BaseEstimator):
-    """Classifier that keeps its training data and predicts the prior of its classes."""
-
-    def fit(self, X, y, sample_weight=None):
-        self.X_, self.y_, self.sample_weight_ = X, y, sample_weight
-        self.classes_, counts = np.unique(y, return_counts=True)
-        self.prior_ = counts / counts.sum()
-        return self
-
-    def predict_proba(self, X):
-        return np.tile(self.prior_, (len(X), 1))
 
 
 def _naive_pair_order(ranker, X, n_labels):
@@ -384,13 +554,13 @@ def _naive_pair_order(ranker, X, n_labels):
     return matrices
 
 
-def _naive_prediction(matrices, items):
-    """Order each matrix by the oracle of the Bucket Pivot Algorithm.
+def _naive_predict(matrices, items):
+    """Order each pair order matrix by the oracle of the Bucket Pivot Algorithm.
 
     The entries are ratios of small counts, which the fractions recover exactly.
     """
     return [
-        _oracles.aggregate_matrix(
+        _aggregation_oracles.aggregate_matrix(
             [[Fraction(x).limit_denominator(1000) for x in row] for row in matrix],
             items,
         )
@@ -398,245 +568,66 @@ def _naive_prediction(matrices, items):
     ]
 
 
-def test_partial_pairwise_training_data():
-    """Each pair is fitted to how the samples of positive weight rank both labels."""
-    n_labels = 4
-    X, y = _random_partial_problem(50, n_labels, missing=0.3, random_state=0)
-    sample_weight = np.random.RandomState(1).uniform(0.0, 2.0, size=50)
-    sample_weight[:4] = 0.0
-    ranker = PairwisePartialLabelRanker(_RelationSpy()).fit(X, y, sample_weight)
-    pairs = list(itertools.combinations(range(n_labels), 2))
-    assert len(ranker.estimators_) == len(pairs)
-    for (i, j), estimator in zip(pairs, ranker.estimators_):
-        rows = [
-            s
-            for s in range(50)
-            if not np.isnan(y[s, i]) and not np.isnan(y[s, j]) and sample_weight[s] > 0
-        ]
-        targets = [
-            1 if y[s, i] < y[s, j] else 0 if y[s, i] == y[s, j] else -1 for s in rows
-        ]
-        assert_allclose(estimator.X_, X[rows])
-        assert_array_equal(estimator.y_, targets)
-        assert_allclose(estimator.sample_weight_, sample_weight[rows])
-    # The rankings have ties, so some pair is fitted to the three relations
-    assert any(len(estimator.classes_) == 3 for estimator in ranker.estimators_)
-
-
 @pytest.mark.parametrize("missing", [0.0, 0.3])
 @pytest.mark.parametrize("max_depth", [1, 3])
-def test_partial_predict_oracle(missing, max_depth):
-    """The prediction orders the pair order matrix of the probabilities."""
+def test_partial_label_ranker_predict_oracle(missing, max_depth):
+    """Check that the prediction orders the pair order matrix of the probabilities."""
     n_labels = 5
-    X, y = _random_partial_problem(80, n_labels, missing=missing, random_state=0)
+    X, y = random_ranking_problem(
+        80, n_labels, ties=True, missing=missing, random_state=0
+    )
     estimator = DecisionTreeClassifier(max_depth=max_depth)
     ranker = PairwisePartialLabelRanker(estimator, random_state=0).fit(X, y)
     matrices = _naive_pair_order(ranker, X, n_labels)
     upper = ranker._predict_pair_order(X)
-    assert_allclose(upper, matrices[:, *np.triu_indices(n_labels, k=1)])
-    expected = _naive_prediction(matrices, range(n_labels))
+    # The entries add up the same probabilities, the halves of the ties included
+    assert_allclose(upper, matrices[:, *np.triu_indices(n_labels, k=1)], rtol=1e-12)
+    expected = _naive_predict(matrices, range(n_labels))
     assert_array_equal(ranker.predict(X), expected)
 
 
 @pytest.mark.parametrize("missing", [0.0, 0.4])
-def test_partial_prior_is_consensus(missing):
-    """With the prior of each pair, the prediction is the consensus of the rankings.
+def test_partial_label_ranker_prior_is_consensus(missing):
+    """Check that, with the prior of each pair, the consensus is predicted.
 
     The prior of each relation is its weighted frequency among the rankings of the
     pair, so the pair order matrix is that of the training rankings.
     """
-    X, y = _random_partial_problem(40, 4, missing=missing, random_state=0)
+    X, y = random_ranking_problem(40, 4, ties=True, missing=missing, random_state=0)
     # The last label is never ranked together with another one
     y = np.column_stack((y, np.full(40, np.nan)))
     y[:5] = [np.nan, np.nan, np.nan, np.nan, 1.0]
     sample_weight = np.random.RandomState(1).randint(0, 3, size=40).astype(float)
-    with pytest.warns(UserWarning, match="their entry of the pair order matrix"):
-        ranker = PairwisePartialLabelRanker(DummyClassifier(strategy="prior")).fit(
-            X, y, sample_weight
-        )
-    consensus = DummyPartialLabelRanker().fit(X, y, sample_weight).predict(X)
-    assert_array_equal(ranker.predict(X), consensus)
+    ranker = PairwisePartialLabelRanker(DummyClassifier(strategy="prior"))
+    warn_msg = _missing_pairs_message(ranker, [(0, 4), (1, 4), (2, 4), (3, 4)])
+    with pytest.warns(UserWarning, match=re.escape(warn_msg)):
+        ranker.fit(X, y, sample_weight)
+    warn_msg = (
+        "No training ranking of positive weight ranks the labels [4] together with "
+        "another label, so they are tied in a last bucket."
+    )
+    with pytest.warns(UserWarning, match=re.escape(warn_msg)):
+        dummy = DummyPartialLabelRanker().fit(X, y, sample_weight)
+    assert_array_equal(ranker.predict(X), dummy.predict(X))
     assert np.all(ranker.predict(X)[:, -1] == ranker.predict(X).max(axis=1))
 
 
-def test_partial_pair_with_missing_relations():
-    """A relation that a pair never shows gets a probability of zero."""
-    X, _ = _random_partial_problem(40, 3, missing=0.0, random_state=0)
+def test_partial_label_ranker_pair_with_missing_relations():
+    """Check that a relation that a pair never shows gets a probability of zero."""
+    X = np.random.RandomState(0).normal(size=(40, 2))
     # The first label is never tied with the others, which are always tied
     y = np.where(np.random.RandomState(1).rand(40, 1) < 0.3, [1, 2, 2], [2, 1, 1])
-    ranker = PairwisePartialLabelRanker(_RelationSpy()).fit(X, y)
+    ranker = PairwisePartialLabelRanker(ClassifierSpy()).fit(X, y)
     assert_array_equal(ranker.estimators_[0].classes_, [-1, 1])
     assert isinstance(ranker.estimators_[2], DummyClassifier)
     upper = ranker._predict_pair_order(X)
-    assert_allclose(upper[:, 0], np.mean(y[:, 0] < y[:, 1]))
-    assert_allclose(upper[:, 2], 0.5)
+    assert_array_equal(upper[:, 0], np.mean(y[:, 0] < y[:, 1]))
+    assert_array_equal(upper[:, 2], 0.5)
 
 
-def test_partial_pair_with_one_relation():
-    """A pair that always shows the same relation predicts it with probability 1."""
-    X, y = _random_partial_problem(30, 3, missing=0.0, random_state=0)
-    y[:, 0] = 1.0
-    y[:, 1:] = 2.0
-    y[0] = [2, 1, 1]
-    sample_weight = np.ones(30)
-    sample_weight[0] = 0.0
-    ranker = PairwisePartialLabelRanker().fit(X, y, sample_weight)
-    assert_allclose(ranker._predict_pair_order(X), np.tile([1.0, 1.0, 0.5], (30, 1)))
-    assert_array_equal(ranker.predict(X), np.tile([1, 2, 2], (30, 1)))
-
-
-def test_partial_pair_without_data():
-    """A pair never ranked together gets no estimator and an entry of one half."""
-    X, y = _random_partial_problem(40, 3, missing=0.0, random_state=0)
-    y[:20, 0] = np.nan
-    y[20:, 2] = np.nan
-    y[:20, 1:] = rankdata(y[:20, 1:], method="dense", axis=1)
-    y[20:, :2] = rankdata(y[20:, :2], method="dense", axis=1)
-    with pytest.warns(UserWarning, match=r"the pairs of labels \[\(0, 2\)\]"):
-        ranker = PairwisePartialLabelRanker(random_state=0).fit(X, y)
-    assert ranker.estimators_[1] is None
-    assert_allclose(ranker._predict_pair_order(X)[:, 1], 0.5)
-
-
-def test_partial_label_never_ranked():
-    """A label never ranked with another one is tied in the last bucket."""
-    X, y = _random_partial_problem(30, 3, missing=0.0, random_state=0)
-    y = np.column_stack((y, np.full(30, np.nan)))
-    with pytest.warns(UserWarning, match=r"\[\(0, 3\), \(1, 3\), \(2, 3\)\]"):
-        ranker = PairwisePartialLabelRanker(random_state=0).fit(X, y)
-    y_pred = ranker.predict(X)
-    assert np.all(y_pred[:, 3] == y_pred[:, :3].max(axis=1) + 1)
-
-
-def test_partial_random_state():
-    """Each pair gets its own seed, so the results are reproducible."""
-    X, y = _random_partial_problem(60, 4, missing=0.3, random_state=0)
-    estimator = DecisionTreeClassifier(max_features=1)
-    first = PairwisePartialLabelRanker(estimator, random_state=0).fit(X, y)
-    seeds = [estimator.random_state for estimator in first.estimators_]
-    assert len(set(seeds)) == len(seeds)
-    second = PairwisePartialLabelRanker(estimator, n_jobs=2, random_state=0).fit(X, y)
-    assert_allclose(first._predict_pair_order(X), second._predict_pair_order(X))
-    assert_array_equal(first.predict(X), second.predict(X))
-
-
-def test_partial_n_jobs_and_dtype():
-    """The predictions are the same with several jobs and with float32 data."""
-    X, y = _random_partial_problem(60, 5, missing=0.3, random_state=0)
-    expected = PairwisePartialLabelRanker(random_state=0).fit(X, y).predict(X)
-    parallel = PairwisePartialLabelRanker(n_jobs=2, random_state=0).fit(X, y)
-    assert_array_equal(parallel.predict(X), expected)
-    X32 = X.astype(np.float32)
-    ranker = PairwisePartialLabelRanker(random_state=0).fit(X32, y)
-    assert_array_equal(ranker.predict(X32), expected)
-
-
-@pytest.mark.parametrize("missing", [0.0, 0.3])
-def test_partial_integer_sample_weight_repeats_samples(missing):
-    X, y = _random_partial_problem(40, 4, missing=missing, random_state=0)
-    sample_weight = np.random.RandomState(1).randint(0, 3, size=40)
-    weighted = PairwisePartialLabelRanker(random_state=0).fit(X, y, sample_weight)
-    repeated = PairwisePartialLabelRanker(random_state=0).fit(
-        np.repeat(X, sample_weight, axis=0), np.repeat(y, sample_weight, axis=0)
-    )
-    assert_array_equal(weighted._predict_pair_order(X), repeated._predict_pair_order(X))
-    assert_array_equal(weighted.predict(X), repeated.predict(X))
-
-
-def test_partial_complete_rankings_without_ties():
-    """Rankings without ties are bucket orders of single labels."""
-    X, y = _random_problem(40, 4, missing=0.0, random_state=0)
-    ranker = PairwisePartialLabelRanker(_RelationSpy()).fit(X, y)
+def test_partial_label_ranker_rankings_without_ties():
+    """Check that rankings without ties are bucket orders of single labels."""
+    X, y = random_ranking_problem(40, 4, random_state=0)
+    ranker = PairwisePartialLabelRanker(ClassifierSpy()).fit(X, y)
     for estimator in ranker.estimators_:
         assert 0 not in estimator.classes_
-
-
-def test_partial_estimator_without_predict_proba():
-    X, y = _random_partial_problem(20, 3, missing=0.0, random_state=0)
-    with pytest.raises(ValueError, match="The 'estimator' parameter"):
-        PairwisePartialLabelRanker(LinearSVC()).fit(X, y)
-
-
-def test_partial_estimator_without_sample_weight():
-    X, y = _random_partial_problem(20, 3, missing=0.0, random_state=0)
-    with pytest.raises(ValueError, match="does not support sample weights"):
-        PairwisePartialLabelRanker(KNeighborsClassifier()).fit(X, y, np.ones(20))
-    PairwisePartialLabelRanker(KNeighborsClassifier()).fit(X, y)
-
-
-def test_partial_learns_bucket_orders():
-    """The bucket orders of a linear model of the features are learned well."""
-    X, y = _random_partial_problem(400, 4, missing=0.0, random_state=0)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        ranker = PairwisePartialLabelRanker(
-            DecisionTreeClassifier(min_samples_leaf=10), random_state=0
-        ).fit(X[:300], y[:300])
-    baseline = DummyPartialLabelRanker().fit(X[:300], y[:300])
-    assert ranker.score(X[300:], y[300:]) > baseline.score(X[300:], y[300:]) + 0.1
-
-
-def _pairs_with_few_samples(ranker_class, n_first):
-    """Rankings whose pairs with the third label show each order only twice.
-
-    The first `n_first` rankings only rank the first two labels, and show each
-    relation of the pair (ahead and behind, and tied with ties) the same number of
-    times, and the last four are complete. A calibrated classifier with a five-fold
-    stratified cross-validation cannot be fitted to a pair whose relations all have
-    fewer than five samples.
-    """
-    if ranker_class is PairwiseLabelRanker:
-        partial = [[1, 2, np.nan], [2, 1, np.nan]]
-    else:
-        partial = [[1, 1, np.nan], [1, 2, np.nan], [2, 1, np.nan]]
-    complete = [[1, 2, 3], [3, 2, 1], [1, 2, 3], [3, 2, 1]]
-    y = np.array(partial * (n_first // len(partial)) + complete, dtype=np.float64)
-    X = np.random.RandomState(0).rand(len(y), 2)
-    return X, y
-
-
-@pytest.mark.parametrize(
-    "ranker_class", [PairwiseLabelRanker, PairwisePartialLabelRanker]
-)
-def test_error_fallback_raise(ranker_class):
-    """By default, the error of the estimator of a pair is raised."""
-    X, y = _pairs_with_few_samples(ranker_class, 18)
-    ranker = ranker_class(CalibratedClassifierCV(SVC()))
-    with pytest.raises(ValueError, match="n_splits=5"):
-        ranker.fit(X, y)
-
-
-@pytest.mark.parametrize(
-    "ranker_class", [PairwiseLabelRanker, PairwisePartialLabelRanker]
-)
-def test_error_fallback_prior(ranker_class):
-    """The pairs whose estimator fails predict the frequency of each relation."""
-    X, y = _pairs_with_few_samples(ranker_class, 18)
-    ranker = ranker_class(CalibratedClassifierCV(SVC()), error_fallback="prior")
-    with pytest.warns(
-        FitFailedWarning, match=r"pairs of labels \[\(0, 2\), \(1, 2\)\]"
-    ):
-        ranker.fit(X, y)
-    assert isinstance(ranker.estimators_[0], CalibratedClassifierCV)
-    for estimator in ranker.estimators_[1:]:
-        assert isinstance(estimator, DummyClassifier)
-        assert estimator.strategy == "prior"
-        assert_allclose(estimator.class_prior_, [0.5, 0.5])
-    # The pair that the estimator fits is the same as without the fallback
-    if ranker_class is PairwiseLabelRanker:
-        target = (y[:, 0] < y[:, 1]).astype(np.intp)
-    else:
-        target = np.sign(y[:, 1] - y[:, 0]).astype(np.intp)
-    expected = CalibratedClassifierCV(SVC()).fit(X, target)
-    assert_allclose(ranker.estimators_[0].predict_proba(X), expected.predict_proba(X))
-
-
-@pytest.mark.parametrize(
-    "ranker_class", [PairwiseLabelRanker, PairwisePartialLabelRanker]
-)
-def test_error_fallback_all_pairs_fail(ranker_class):
-    """The estimator has to fit some pair, even with the fallback."""
-    X, y = _pairs_with_few_samples(ranker_class, 0)
-    ranker = ranker_class(CalibratedClassifierCV(SVC()), error_fallback="prior")
-    with pytest.raises(ValueError, match="failed to fit all the 3 pairs"):
-        ranker.fit(X, y)

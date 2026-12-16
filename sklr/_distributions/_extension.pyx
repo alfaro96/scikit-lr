@@ -5,8 +5,6 @@ import numpy as np
 cimport cython
 from libc.math cimport isnan
 
-from sklearn.utils._typedefs cimport float64_t, intp_t
-
 
 # The rankings have no ties, so the positions of their ranked labels are the
 # integers from one to their number, which index ranked_at, and the other indices

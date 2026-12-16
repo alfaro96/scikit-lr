@@ -21,11 +21,9 @@ from sklearn.utils.estimator_checks import (
 )
 from sklearn.utils.validation import has_fit_parameter
 
-from sklr._aggregation.tests._oracles import random_partial_rankings
-from sklr._distributions.tests._oracles import random_rankings
 from sklr.base import is_partial_label_ranker
 from sklr.utils._estimator_checks import _RankingCheck
-from sklr.utils._testing import all_rankers
+from sklr.utils._testing import all_rankers, random_rankings
 
 RANKERS = [Ranker() for Ranker in all_rankers()]
 
@@ -52,6 +50,7 @@ pytestmark = pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceW
 
 
 def _ids(ranker):
+    """Name a ranker in the identifier of a test and in PARAM_GRIDS by its class."""
     return type(ranker).__name__
 
 
@@ -59,19 +58,20 @@ def _make_data(ranker, n_samples=60, n_features=3, n_labels=4, random_state=0):
     """Draw features and rankings that `ranker` accepts as training data."""
     rng = np.random.RandomState(random_state)
     X = rng.normal(loc=5, scale=3, size=(n_samples, n_features))
-    if is_partial_label_ranker(ranker):
-        y = random_partial_rankings(n_samples, n_labels, missing=0, random_state=rng)
-    else:
-        y = random_rankings(n_samples, n_labels, missing=0, random_state=rng)
+    y = random_rankings(
+        n_samples, n_labels, ties=is_partial_label_ranker(ranker), random_state=rng
+    )
     return X, y.astype(np.intp)
 
 
 def test_all_rankers():
+    """Check that PARAM_GRIDS has a grid for each public ranker."""
     assert sorted(PARAM_GRIDS) == [_ids(ranker) for ranker in RANKERS]
 
 
 @pytest.mark.parametrize("ranker", RANKERS, ids=_ids)
 def test_pipeline(ranker):
+    """Check that a ranker in a pipeline predicts and scores as on scaled data."""
     X, y = _make_data(ranker)
     X_train, X_test, y_train, y_test = X[:40], X[40:], y[:40], y[40:]
     set_random_state(ranker)
@@ -87,6 +87,7 @@ def test_pipeline(ranker):
 @pytest.mark.parametrize("ranker", RANKERS, ids=_ids)
 @pytest.mark.parametrize("Search", [GridSearchCV, RandomizedSearchCV])
 def test_search_n_jobs(ranker, Search):
+    """Check that a search over the parameters does not depend on its jobs."""
     # The candidates are fitted in other processes with several jobs, so the
     # results only match if each fit only depends on its random_state
     X, y = _make_data(ranker)
@@ -109,6 +110,7 @@ def test_search_n_jobs(ranker, Search):
 
 @pytest.mark.parametrize("ranker", RANKERS, ids=_ids)
 def test_cross_validate_n_jobs(ranker):
+    """Check that the cross-validation does not depend on its jobs."""
     X, y = _make_data(ranker)
     set_random_state(ranker)
     cv = KFold(n_splits=3, shuffle=True, random_state=0)
@@ -124,6 +126,7 @@ def test_cross_validate_n_jobs(ranker):
 
 @pytest.mark.parametrize("ranker", RANKERS, ids=_ids)
 def test_metadata_routing_sample_weight(ranker):
+    """Check that the sample weights are routed to fit and score."""
     # The sample weights are routed to fit only if the ranker accepts them, and to
     # score always, so the scores are those of a loop over the folds by hand
     X, y = _make_data(ranker)
@@ -152,7 +155,9 @@ def test_metadata_routing_sample_weight(ranker):
 
     # The weighted mean of floats in another order may differ in the last bits
     assert_allclose(results["test_score"], expected, rtol=1e-12)
-    assert_allclose(search.cv_results_["mean_test_score"], np.mean(expected))
+    assert_allclose(
+        search.cv_results_["mean_test_score"], np.mean(expected), rtol=1e-12
+    )
 
 
 @pytest.mark.parametrize(
@@ -161,6 +166,7 @@ def test_metadata_routing_sample_weight(ranker):
     ids=_ids,
 )
 def test_metadata_routing_pipeline(ranker):
+    """Check that the sample weights are routed to a ranker in a pipeline."""
     X, y = _make_data(ranker)
     sample_weight = np.random.RandomState(0).rand(len(X))
     set_random_state(ranker)
@@ -177,20 +183,21 @@ def test_metadata_routing_pipeline(ranker):
 
 @pytest.mark.parametrize("ranker", RANKERS, ids=_ids)
 def test_param_validation(ranker):
+    """Check that the parameters of a ranker are validated in fit."""
     # scikit-learn runs this check in its own tests, not in parametrize_with_checks
     _RankingCheck(check_param_validation, _ids(ranker))(ranker)
 
 
 @pytest.mark.parametrize("ranker", RANKERS, ids=_ids)
 def test_pandas_column_name_consistency(ranker):
+    """Check that a ranker keeps the names of the columns of a data frame."""
     pytest.importorskip("pandas")
     _RankingCheck(check_dataframe_column_names_consistency, _ids(ranker))(ranker)
 
 
 @pytest.mark.parametrize("ranker", RANKERS, ids=_ids)
 def test_pandas_input(ranker):
-    # Data frames of the features and the rankings, and a series of the weights,
-    # give the same ranker as their arrays
+    """Check that data frames and series give the same ranker as their arrays."""
     pd = pytest.importorskip("pandas")
     X, y = _make_data(ranker)
     sample_weight = np.random.RandomState(0).rand(len(X))

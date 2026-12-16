@@ -23,19 +23,19 @@ class _FixedRanker(BaseEstimator):
 
 
 class LabelRanker(LabelRankerMixin, _FixedRanker):
-    pass
+    """Label ranker that predicts the same ranking for every sample."""
 
 
 class PartialLabelRanker(PartialLabelRankerMixin, _FixedRanker):
-    pass
+    """Partial label ranker that predicts the same ranking for every sample."""
 
 
 class Classifier(ClassifierMixin, BaseEstimator):
-    pass
+    """Classifier without methods, to check its tags."""
 
 
 class Regressor(RegressorMixin, BaseEstimator):
-    pass
+    """Regressor without methods, to check its tags."""
 
 
 @pytest.mark.parametrize(
@@ -46,6 +46,7 @@ class Regressor(RegressorMixin, BaseEstimator):
     ],
 )
 def test_ranker_tags(estimator, estimator_type):
+    """Check the tags that the mixins of the rankers set."""
     tags = get_tags(estimator)
     assert tags.estimator_type == estimator_type
     assert tags.target_tags.required
@@ -66,6 +67,7 @@ def test_ranker_tags(estimator, estimator_type):
     ],
 )
 def test_is_ranker(estimator, expected_label_ranker, expected_partial_label_ranker):
+    """Check that the rankers are told apart from each other and from the rest."""
     assert is_label_ranker(estimator) is expected_label_ranker
     assert is_partial_label_ranker(estimator) is expected_partial_label_ranker
 
@@ -78,19 +80,22 @@ def test_is_ranker(estimator, expected_label_ranker, expected_partial_label_rank
     ],
 )
 def test_ranker_score(estimator, metric):
+    """Check that the score of each ranker is its default metric."""
     X = np.zeros((4, 1))
     y = np.array([[1, 2, 3], [3, 2, 1], [2, 1, 3], [1, 3, 2]])
     sample_weight = [1, 2, 3, 4]
     y_pred = estimator.predict(X)
-    assert estimator.score(X, y) == pytest.approx(metric(y, y_pred))
-    assert estimator.score(X, y, sample_weight=sample_weight) == pytest.approx(
-        metric(y, y_pred, sample_weight=sample_weight)
+    assert estimator.score(X, y) == metric(y, y_pred)
+    assert estimator.score(X, y, sample_weight=sample_weight) == metric(
+        y, y_pred, sample_weight=sample_weight
     )
 
 
 def test_label_ranker_score_rejects_ties():
+    """Check that the score of a label ranker rejects rankings with ties."""
     # The score of a label ranker is Kendall's tau, which rejects ties, so it
     # cannot be computed on partial label rankings
     estimator = LabelRanker(ranking=[1, 2, 3])
-    with pytest.raises(ValueError, match="Expected rankings without ties in y_true"):
+    err_msg = "Expected rankings without ties in y_true"
+    with pytest.raises(ValueError, match=err_msg):
         estimator.score(np.zeros((1, 1)), [[1, 1, 2]])

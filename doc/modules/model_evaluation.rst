@@ -209,7 +209,9 @@ predict the same ranking :math:`\hat{\pi}` for every sample
   labels by decreasing parameter of the Plackett-Luce model, as chosen by its
   ``model``. In :class:`DummyPartialLabelRanker`, it is the bucket order found by
   the Bucket Pivot Algorithm, so that the ranker is the Zero-R baseline of
-  [alfaro_learning_2021]_.
+  [alfaro_learning_2021]_. A label that no training ranking of positive weight
+  ranks together with another label says nothing about the consensus, so
+  ``fit`` warns about it with a :class:`UserWarning`.
 * ``"constant"`` predicts a ranking given by the user with ``constant``.
 
 With both strategies, ``predict`` ignores the input data, apart from its number of
@@ -242,13 +244,13 @@ not be well tuned.
 
 .. rubric:: References
 
+.. [emond_new_2002] E. J. Emond and D. W. Mason, "A new rank correlation
+   coefficient with application to the consensus ranking problem", Journal of
+   Multi-Criteria Decision Analysis, vol. 11, pp. 17-28, 2002.
+
 .. [kendall_new_1938] M. G. Kendall, "A new measure of rank correlation",
    Biometrika, vol. 30, no. 1/2, pp. 81-93, 1938.
 
 .. [spearman_proof_1904] C. Spearman, "The proof and measurement of association
    between two things", The American Journal of Psychology, vol. 15, no. 1,
    pp. 72-101, 1904.
-
-.. [emond_new_2002] E. J. Emond and D. W. Mason, "A new rank correlation
-   coefficient with application to the consensus ranking problem", Journal of
-   Multi-Criteria Decision Analysis, vol. 11, pp. 17-28, 2002.

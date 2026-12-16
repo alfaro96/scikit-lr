@@ -1,4 +1,4 @@
-"""Rankers that decompose ranking problems into standard learning problems."""
+"""Rankers that reduce ranking problems to standard learning problems."""
 
 from sklr.reduction._labelwise import LabelwiseLabelRanker
 from sklr.reduction._multiclass import MulticlassLabelRanker

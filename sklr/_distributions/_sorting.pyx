@@ -2,8 +2,6 @@
 
 cimport cython
 
-from sklearn.utils._typedefs cimport float64_t, intp_t
-
 
 # The indices of the loops are within the bounds of the arrays, which the callers
 # create with the right sizes, so checking them would only slow down the loops

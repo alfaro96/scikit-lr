@@ -149,8 +149,8 @@ array([[1, 2, 3],
        [1, 3, 2],
        [3, 1, 2]])
 
-A label that no neighbor with a positive weight ranks above another label gets a
-zero parameter, so it goes after the other labels, and all the labels get the same
+A label that no neighbor with a positive weight ranks ahead of another label gets a
+zero parameter, so it goes behind the other labels, and all the labels get the same
 parameter, which predicts them in the order of their indices, if no such neighbor
 ranks two labels.
 
@@ -194,9 +194,9 @@ would repeat forever.
 
 With ``model="plackett_luce"``, the maximum likelihood estimate exists, and the MM
 algorithm converges to it, if, for every split of the labels into two groups, some
-label of the second group is ranked above some label of the first one
+label of the second group is ranked ahead of some label of the first one
 [hunter_mm_2004]_. Otherwise, as when the rankings of the neighbors agree or a label
-is never ranked above another one, the parameters slowly approach a limit where
+is never ranked ahead of another one, the parameters slowly approach a limit where
 some of them are zero, and the warning is common when the neighbors are few. The
 predicted ranking then sorts the labels by the parameters reached after
 ``max_iter`` iterations. A larger ``tol`` lets the estimation stop earlier, and a
@@ -263,13 +263,13 @@ in brackets is ``1`` when it holds and ``0`` otherwise, and
 Thus, :math:`C(y_i, y_j) + C(y_j, y_i) = 1`. The weights are not multiplied by the
 fraction of the labels that each ranking ranks, since the consensus does not
 complete the rankings. A bucket order :math:`\pi` has the bucket matrix :math:`B`
-with :math:`B(y_i, y_j)` equal to ``1``, ``1/2`` or ``0`` when :math:`\pi` puts
+with :math:`B(y_i, y_j)` equal to ``1``, ``0.5`` or ``0`` when :math:`\pi` puts
 :math:`y_i` ahead of :math:`y_j`, ties them or puts :math:`y_j` ahead, and the
 optimal bucket order problem looks for the bucket order whose bucket matrix
 minimizes :math:`\sum_{i, j} |B(y_i, y_j) - C(y_i, y_j)|`, as in equation (1) of
 [aledo_utopia_2017]_.
 
-The predicted bucket order :math:`\hat\pi` is an approximate solution found by the
+The predicted bucket order :math:`\hat{\pi}` is an approximate solution found by the
 Bucket Pivot Algorithm. It chooses a pivot label :math:`y_p` and puts each other
 label :math:`y_j` in a group of labels ahead of the pivot if
 :math:`C(y_p, y_j) < 1/2 - \beta`, in the bucket of the pivot if
@@ -284,7 +284,7 @@ the labels behind. :class:`KNeighborsPartialLabelRanker` uses the variant
 * With the least indecision assumption, the pivot is the label with the least DANI
   (Distance to Achieve the Nearest Idealization) index. The utopian matrix rounds
   each entry :math:`C(y_i, y_j)` to ``1`` if it is above ``0.75``, to ``0`` if it is
-  below ``0.25`` and to ``1/2`` otherwise, and the DANI index of :math:`y_i` is the
+  below ``0.25`` and to ``0.5`` otherwise, and the DANI index of :math:`y_i` is the
   mean absolute difference between :math:`C(y_i, y_j)` and its rounded value over
   the other labels :math:`y_j`, which is small when the neighbors agree on how
   :math:`y_i` compares with the rest. The rounding follows Example 1 of
@@ -292,9 +292,10 @@ the labels behind. :class:`KNeighborsPartialLabelRanker` uses the variant
 * The DANI indices are computed once, among all the labels being ordered, and not
   again for the labels ahead and behind (the subscript :math:`G`, for global).
 * With multiple pivots, each label placed in the bucket of the pivot joins it as a
-  pivot, and the next labels are compared with the mean of :math:`C(y_l, y_j)` over
-  the pivots :math:`y_l` instead of with :math:`C(y_p, y_j)`. In a second stage, the
-  labels ahead and behind are placed again with the mean over the final pivots.
+  pivot, and the next labels are compared with the mean of :math:`C(y_p, y_j)` over
+  the pivots :math:`y_p` instead of with that of the first pivot alone. In a second
+  stage, the labels ahead and behind are placed again with the mean over the final
+  pivots.
 
 [aledo_utopia_2017]_ choose at random among the labels with the least DANI index.
 :class:`KNeighborsPartialLabelRanker` chooses the one with the smaller index, and
@@ -307,7 +308,7 @@ Labels without information
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 A label that no neighbor of positive weight ranks together with another label has
-all its entries of :math:`C` equal to ``1/2``, hence the least DANI index, and as
+all its entries of :math:`C` equal to ``0.5``, hence the least DANI index, and as
 the first pivot it would draw all the labels into its bucket. Neither
 [alfaro_learning_2021]_ nor [aledo_utopia_2017]_ consider this case. Therefore, only
 the other labels are ordered by the algorithm, with their DANI indices computed
@@ -342,9 +343,9 @@ The examples
 :ref:`sphx_glr_auto_examples_neighbors_plot_partial_label_ranking_neighbors.py`
 compare the models and the weights of each estimator for several numbers of
 neighbors, also with incomplete training rankings, and
-:ref:`sphx_glr_auto_examples_reproducibility_plot_paper_reproduction.py`
-compares the results of :class:`KNeighborsLabelRanker` with those published in
-[cheng_decision_2009]_ and [cheng_label_2010]_.
+:ref:`sphx_glr_auto_examples_reproducibility_plot_paper_reproduction.py` compares
+the results of the nearest neighbors rankers with those published in the papers that
+propose them.
 
 .. rubric:: References
 
@@ -358,12 +359,11 @@ compares the results of :class:`KNeighborsLabelRanker` with those published in
 
 .. [cheng_decision_2009] W. Cheng, J. Hühn and E. Hüllermeier, "Decision tree and
    instance-based learning for label ranking", in Proceedings of the 26th
-   International Conference on Machine Learning, Montreal, Canada, pp. 161-168,
-   2009.
+   International Conference on Machine Learning (ICML 2009), pp. 161-168, 2009.
 
 .. [cheng_label_2010] W. Cheng, K. Dembczyński and E. Hüllermeier, "Label ranking
    methods based on the Plackett-Luce model", in Proceedings of the 27th
-   International Conference on Machine Learning, Haifa, Israel, pp. 215-222, 2010.
+   International Conference on Machine Learning (ICML 2010), pp. 215-222, 2010.
 
 .. [dudani_distance_1976] S. A. Dudani, "The distance-weighted k-nearest-neighbor
    rule", IEEE Transactions on Systems, Man, and Cybernetics, vol. SMC-6, no. 4,

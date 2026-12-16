@@ -4,14 +4,16 @@ from numbers import Integral
 from typing import Literal, Self
 
 import numpy as np
-from numpy.random import RandomState
 from numpy.typing import ArrayLike
 from scipy.sparse import issparse
 from sklearn.utils.validation import check_is_fitted
 
-from sklr._distributions._convergence import warn_if_not_converged
-from sklr._distributions._extension import complete_rankings
-from sklr._distributions.mallows import estimate_center
+from sklr._distributions.mallows import (
+    DEFAULT_MAX_ITER,
+    complete_rankings,
+    estimate_center,
+    warn_if_center_not_converged,
+)
 from sklr.base import LabelRankerMixin, PartialLabelRankerMixin
 from sklr.tree._criterion import (
     DisagreementsCriterion,
@@ -20,7 +22,7 @@ from sklr.tree._criterion import (
     GiniCriterion,
     MallowsCriterion,
 )
-from sklr.utils._ranking import _validate_data
+from sklr.utils._ranking import _validate_data, _warn_unranked_labels
 from sklr.utils._sklearn_compat import (
     BaseDecisionTree,
     Interval,
@@ -57,9 +59,7 @@ def _complete_node_values(tree):
     # completed before the node
     value[0] = estimate_center(value[:1])
     for node in range(1, tree.node_count):
-        value[node] = complete_rankings(
-            value[node : node + 1], value[parent[node]].astype(np.intp)
-        )[0]
+        value[node] = complete_rankings(value[node : node + 1], value[parent[node]])[0]
 
 
 class _BaseRankingTree(BaseDecisionTree):
@@ -102,6 +102,13 @@ class _BaseRankingTree(BaseDecisionTree):
             sample_weight = _check_sample_weight(
                 sample_weight, X, dtype=np.float64, ensure_non_negative=True
             )
+        _warn_unranked_labels(
+            y,
+            sample_weight,
+            "they are tied in a last bucket."
+            if allow_ties
+            else "their positions are not learned from the training rankings.",
+        )
 
         # BaseDecisionTree._fit only takes the criterion from the attribute, and
         # only knows the names of those of scikit-learn
@@ -249,9 +256,17 @@ class DecisionTreeLabelRanker(LabelRankerMixin, _BaseRankingTree):
 
     See Also
     --------
-    sklearn.tree.DecisionTreeRegressor : A decision tree regressor.
+    DecisionTreePartialLabelRanker : A decision tree partial label ranker.
     sklr.neighbors.KNeighborsLabelRanker : Label ranker based on the k-nearest
         neighbors.
+    sklr.reduction.LabelwiseLabelRanker : Label ranker that learns the position of
+        each label separately.
+    sklr.reduction.MulticlassLabelRanker : Label ranker that classifies the rankings
+        of subsets of labels.
+    sklr.reduction.PairwiseLabelRanker : Label ranker that learns the preference
+        between each pair of labels.
+    sklearn.tree.DecisionTreeClassifier : A decision tree classifier.
+    sklearn.tree.DecisionTreeRegressor : A decision tree regressor.
 
     Notes
     -----
@@ -312,8 +327,8 @@ class DecisionTreeLabelRanker(LabelRankerMixin, _BaseRankingTree):
     ----------
     .. [cheng_decision_2009] W. Cheng, J. Hühn and E. Hüllermeier, "Decision tree
        and instance-based learning for label ranking", in Proceedings of the 26th
-       International Conference on Machine Learning, Montreal, Canada,
-       pp. 161-168, 2009.
+       International Conference on Machine Learning (ICML 2009), pp. 161-168,
+       2009.
 
     Examples
     --------
@@ -342,11 +357,11 @@ class DecisionTreeLabelRanker(LabelRankerMixin, _BaseRankingTree):
         min_samples_leaf: float = 1,
         min_weight_fraction_leaf: float = 0.0,
         max_features: float | Literal["sqrt", "log2"] | None = None,
-        random_state: int | RandomState | None = None,
+        random_state: int | np.random.RandomState | None = None,
         max_leaf_nodes: int | None = None,
         min_impurity_decrease: float = 0.0,
         ccp_alpha: float = 0.0,
-        max_iter: int = 100,
+        max_iter: int = DEFAULT_MAX_ITER,
     ) -> None:
         super().__init__(
             criterion=criterion,
@@ -381,7 +396,7 @@ class DecisionTreeLabelRanker(LabelRankerMixin, _BaseRankingTree):
             possibly incomplete but without ties.
 
         sample_weight : array-like of shape (n_samples,), default=None
-            Sample weights, which must be non-negative. If ``None``, then samples
+            Sample weights, non-negative and not all zero. If ``None``, then samples
             are equally weighted. Samples with zero weight are left out of the
             nodes.
 
@@ -404,11 +419,9 @@ class DecisionTreeLabelRanker(LabelRankerMixin, _BaseRankingTree):
         criterion = self._fit_rankings(
             X, y, sample_weight, allow_ties=False, make_criterion=make_criterion
         )
-        warn_if_not_converged(
+        warn_if_center_not_converged(
             np.arange(criterion.n_values) >= criterion.n_not_converged,
-            "center ranking",
-            f"it kept changing after max_iter={self.max_iter} iterations or started "
-            "to repeat itself",
+            self.max_iter,
             groups="nodes",
         )
         _complete_node_values(self.tree_)
@@ -441,11 +454,11 @@ class DecisionTreePartialLabelRanker(PartialLabelRankerMixin, _BaseRankingTree):
     """A decision tree partial label ranker.
 
     The tree is grown as in [alfaro_learning_2021]_: each split is the threshold on
-    a feature that best separates the partial rankings of the samples of a node,
-    measured on each pair of labels by how much the rankings of each child disagree
-    on it, and each leaf predicts the consensus bucket order of its rankings, found
-    by the Bucket Pivot Algorithm of [aledo_utopia_2017]_. The training rankings may
-    have ties and be incomplete.
+    a feature that best separates the rankings of the samples of a node, measured
+    on each pair of labels by how much the rankings of each child disagree on it,
+    and each leaf predicts the consensus bucket order of its rankings, found by the
+    Bucket Pivot Algorithm of [aledo_utopia_2017]_. The training rankings may have
+    ties and be incomplete.
 
     Read more in the :ref:`User Guide <partial_label_ranking_tree>`.
 
@@ -560,15 +573,19 @@ class DecisionTreePartialLabelRanker(PartialLabelRankerMixin, _BaseRankingTree):
     DecisionTreeLabelRanker : A decision tree label ranker.
     sklr.neighbors.KNeighborsPartialLabelRanker : Partial label ranker based on the
         k-nearest neighbors.
+    sklr.reduction.PairwisePartialLabelRanker : Partial label ranker that learns the
+        relation between each pair of labels.
+    sklearn.tree.DecisionTreeClassifier : A decision tree classifier.
+    sklearn.tree.DecisionTreeRegressor : A decision tree regressor.
 
     Notes
     -----
     Let :math:`n` be the number of labels and, for a node :math:`t` and a pair of
     labels :math:`y_i` and :math:`y_j` with :math:`i < j`, let :math:`p_{ij}`,
-    :math:`e_{ij}` and :math:`p_{ji}` be the weights of the partial rankings of the
+    :math:`e_{ij}` and :math:`p_{ji}` be the weights of the rankings of the
     node that put :math:`y_i` ahead of :math:`y_j`, tie them and put :math:`y_j`
     ahead of :math:`y_i`, and :math:`s_{ij} = p_{ij} + e_{ij} + p_{ji}`. Let also
-    :math:`\\hat\\pi_t` be the consensus bucket order of the node. The impurities,
+    :math:`\\hat{\\pi}_t` be the consensus bucket order of the node. The impurities,
     equations (5) to (10) of [alfaro_learning_2021]_, are as follows, where the sums
     run over the pairs that some ranking of the node ranks, those with
     :math:`s_{ij} > 0`:
@@ -580,8 +597,8 @@ class DecisionTreePartialLabelRanker(PartialLabelRankerMixin, _BaseRankingTree):
         I_t^{\\mathrm{distance}} = \\sum_{i < j} \\frac{\\gamma_{ij}}{s_{ij}},
 
     where :math:`\\rho_{ij}` is the weight of the rankings that do not order the
-    pair as :math:`\\hat\\pi_t`, which is :math:`e_{ij} + p_{ji}`,
-    :math:`p_{ij} + p_{ji}` or :math:`p_{ij} + e_{ij}` when :math:`\\hat\\pi_t` puts
+    pair as :math:`\\hat{\\pi}_t`, which is :math:`e_{ij} + p_{ji}`,
+    :math:`p_{ij} + p_{ji}` or :math:`p_{ij} + e_{ij}` when :math:`\\hat{\\pi}_t` puts
     :math:`y_i` ahead of :math:`y_j`, ties them or puts :math:`y_j` ahead of
     :math:`y_i`, and :math:`\\gamma_{ij}` counts twice those that reverse it, which
     gives :math:`e_{ij} + 2 p_{ji}`, :math:`p_{ij} + p_{ji}` or
@@ -677,7 +694,7 @@ class DecisionTreePartialLabelRanker(PartialLabelRankerMixin, _BaseRankingTree):
         min_samples_leaf: float = 1,
         min_weight_fraction_leaf: float = 0.0,
         max_features: float | Literal["sqrt", "log2"] | None = None,
-        random_state: int | RandomState | None = None,
+        random_state: int | np.random.RandomState | None = None,
         max_leaf_nodes: int | None = None,
         min_impurity_decrease: float = 0.0,
         ccp_alpha: float = 0.0,
@@ -710,11 +727,11 @@ class DecisionTreePartialLabelRanker(PartialLabelRankerMixin, _BaseRankingTree):
             ``csc_matrix``.
 
         y : array-like of shape (n_samples, n_labels)
-            Training partial rankings, as described in
-            :ref:`ranking_representation`, possibly with ties and incomplete.
+            Training rankings, as described in :ref:`ranking_representation`,
+            possibly incomplete and with ties.
 
         sample_weight : array-like of shape (n_samples,), default=None
-            Sample weights, which must be non-negative. If ``None``, then samples
+            Sample weights, non-negative and not all zero. If ``None``, then samples
             are equally weighted. Samples with zero weight are left out of the
             nodes.
 

@@ -1,11 +1,9 @@
 import numpy as np
 import pytest
 from numpy.testing import assert_array_equal
-from scipy.stats import rankdata
 from sklearn.base import BaseEstimator
-from sklearn.utils.validation import check_is_fitted, validate_data
 
-from sklr.base import LabelRankerMixin, PartialLabelRankerMixin, is_partial_label_ranker
+from sklr.base import is_partial_label_ranker
 from sklr.utils import check_ranking
 from sklr.utils._estimator_checks import (
     N_LABELS,
@@ -13,39 +11,11 @@ from sklr.utils._estimator_checks import (
     _RankingCheck,
     parametrize_with_checks,
 )
-from sklr.utils._ranking import _validate_data
-
-
-class _ConsensusRanker(BaseEstimator):
-    """Predict for every sample the ranking of the labels by their mean position."""
-
-    def fit(self, X, y):
-        allow_ties = is_partial_label_ranker(self)
-        X, y = _validate_data(self, X, y, allow_ties=allow_ties)
-        # The mean position of a label is taken over the rankings that rank it,
-        # and the labels that no ranking ranks go last
-        is_ranked = ~np.isnan(y)
-        n_ranked = is_ranked.sum(axis=0)
-        positions = np.where(is_ranked, y, 0).sum(axis=0)
-        mean_positions = np.full(y.shape[1], np.inf)
-        np.divide(positions, n_ranked, out=mean_positions, where=n_ranked > 0)
-        # The partial ranker ties the labels with the same mean position
-        method = "dense" if allow_ties else "ordinal"
-        self.ranking_ = rankdata(mean_positions, method=method).astype(np.intp)
-        return self
-
-    def predict(self, X):
-        check_is_fitted(self)
-        X = validate_data(self, X, reset=False)
-        return np.tile(self.ranking_, (X.shape[0], 1))
-
-
-class ConsensusLabelRanker(LabelRankerMixin, _ConsensusRanker):
-    pass
-
-
-class ConsensusPartialLabelRanker(PartialLabelRankerMixin, _ConsensusRanker):
-    pass
+from sklr.utils._testing import (
+    ConsensusLabelRanker,
+    ConsensusPartialLabelRanker,
+    ranker_id,
+)
 
 
 @parametrize_with_checks([ConsensusLabelRanker(), ConsensusPartialLabelRanker()])
@@ -59,8 +29,10 @@ def test_estimators(estimator, check):
         (ConsensusLabelRanker(), [1, 2, 3, 4]),
         (ConsensusPartialLabelRanker(), [1, 1, 2, 3]),
     ],
+    ids=ranker_id,
 )
 def test_consensus_ranker_incomplete(estimator, expected):
+    """Check the toy rankers of the tests on incomplete rankings."""
     # The mean positions of the first three labels are 1.5, 1.5 and 3, from the
     # rankings that rank them, and the last label goes last because no ranking
     # ranks it. The last ranking ranks no label, so it does not change the mean
@@ -75,8 +47,10 @@ def test_consensus_ranker_incomplete(estimator, expected):
 @pytest.mark.parametrize(
     "estimator, expected_class_1",
     [(ConsensusLabelRanker(), [2, 1, 3]), (ConsensusPartialLabelRanker(), [2, 1, 2])],
+    ids=ranker_id,
 )
 def test_enforce_estimator_tags_y_classes(estimator, expected_class_1):
+    """Check the rankings that replace the classes of the targets."""
     y = np.array([0, 1, 2, 1, 0])
     y_enforced = _enforce_estimator_tags_y(None, estimator, y)
     # Each label is ranked by its distance to the class. Labels 0 and 2 are at
@@ -87,10 +61,11 @@ def test_enforce_estimator_tags_y_classes(estimator, expected_class_1):
 
 
 @pytest.mark.parametrize(
-    "estimator", [ConsensusLabelRanker(), ConsensusPartialLabelRanker()]
+    "estimator", [ConsensusLabelRanker(), ConsensusPartialLabelRanker()], ids=ranker_id
 )
 @pytest.mark.parametrize("shape", [(20,), (20, 2)])
 def test_enforce_estimator_tags_y_real(estimator, shape):
+    """Check that real targets are replaced by valid rankings."""
     rng = np.random.RandomState(0)
     y = rng.normal(loc=1, scale=5, size=shape)
     y_enforced = _enforce_estimator_tags_y(None, estimator, y)
@@ -102,15 +77,18 @@ def test_enforce_estimator_tags_y_real(estimator, shape):
 
 
 def test_enforce_estimator_tags_y_empty():
+    """Check that an empty target is replaced by rankings without samples."""
     y = np.array([], dtype=np.intp)
     y_enforced = _enforce_estimator_tags_y(None, ConsensusLabelRanker(), y)
     assert y_enforced.shape == (0, N_LABELS)
 
 
 def test_enforce_estimator_tags_y_not_ranker():
+    """Check that the target of an estimator that is not a ranker is left alone."""
     calls = []
 
     def enforce_estimator_tags_y(estimator, y):
+        """Record the calls and return the target as it is."""
         calls.append((estimator, y))
         return y
 
@@ -120,7 +98,10 @@ def test_enforce_estimator_tags_y_not_ranker():
 
 
 def test_parametrize_with_checks_expected_failed_checks():
+    """Check that the checks expected to fail are marked with their reasons."""
+
     def expected_failed_checks(estimator):
+        """Expect a single check to fail."""
         return {"check_fit2d_1sample": "Expected to fail."}
 
     mark = parametrize_with_checks(

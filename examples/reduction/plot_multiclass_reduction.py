@@ -82,9 +82,11 @@ pairwise_score = cross_val_score(
 
 fig, ax = plt.subplots(figsize=(5, 4))
 ax.plot(subset_sizes, scores, marker="o", label="MulticlassLabelRanker")
-ax.axhline(pairwise_score, color="gray", linestyle="--", label="PairwiseLabelRanker")
+ax.axhline(
+    pairwise_score, color="C1", linestyle="--", label="Pairwise, DecisionTreeClassifier"
+)
 ax.set(
-    xlabel="Size of the subsets",
+    xlabel="subset_size",
     ylabel=r"Kendall's $\tau$ (5-fold CV)",
     xticks=list(subset_sizes),
 )

@@ -8,12 +8,12 @@ import pytest
 from numpy.testing import assert_array_equal
 
 from sklr._aggregation.bucket_pivot import (
-    aggregate,
-    aggregate_batch,
     aggregate_matrices_batch,
+    aggregate_rankings,
+    aggregate_rankings_batch,
 )
 from sklr._aggregation.tests import _oracles
-from sklr._aggregation.tests._oracles import random_partial_rankings
+from sklr.utils._testing import random_rankings
 
 # The permutations 1|2|3, 1|3|2 and 2|1|3 of Example 1 of [aledo_utopia_2017], as
 # the positions of the labels
@@ -104,69 +104,74 @@ def test_oracle_pair_order_matrix():
         ([[np.nan, np.nan, np.nan]], [1, 1, 1]),
     ],
 )
-def test_aggregate_examples(y, expected):
+def test_aggregate_rankings_examples(y, expected):
     """Check the consensus of small examples computed by hand."""
-    assert_array_equal(aggregate(np.array(y, dtype=np.float64)), expected)
+    assert_array_equal(aggregate_rankings(np.array(y, dtype=np.float64)), expected)
 
 
 @pytest.mark.parametrize("n_samples", [1, 2, 5, 16])
 @pytest.mark.parametrize("n_labels", [2, 3, 5, 8])
-def test_aggregate_oracle_complete(n_samples, n_labels):
+@pytest.mark.parametrize("seed", range(20))
+def test_aggregate_rankings_oracle_complete(n_samples, n_labels, seed):
     """Check the consensus of complete partial rankings against the oracle."""
-    rng = np.random.RandomState(0)
-    for seed in range(20):
-        y = random_partial_rankings(n_samples, n_labels, missing=0, random_state=seed)
-        sample_weight = rng.randint(1, 4, size=n_samples)
-        assert_array_equal(
-            aggregate(y, sample_weight), _oracles.aggregate(y, sample_weight)
-        )
+    rng = np.random.RandomState(seed)
+    y = random_rankings(n_samples, n_labels, ties=True, random_state=rng)
+    sample_weight = rng.randint(1, 4, size=n_samples)
+    assert_array_equal(
+        aggregate_rankings(y, sample_weight),
+        _oracles.aggregate_rankings(y, sample_weight),
+    )
 
 
 @pytest.mark.parametrize("missing", [0.3, 0.6])
 @pytest.mark.parametrize("n_labels", [3, 5, 8])
-def test_aggregate_oracle_incomplete(missing, n_labels):
+@pytest.mark.parametrize("seed", range(50))
+def test_aggregate_rankings_oracle_incomplete(missing, n_labels, seed):
     """Check the consensus of incomplete partial rankings against the oracle."""
-    for seed in range(50):
-        y = random_partial_rankings(10, n_labels, missing=missing, random_state=seed)
-        assert_array_equal(aggregate(y), _oracles.aggregate(y))
+    y = random_rankings(10, n_labels, ties=True, missing=missing, random_state=seed)
+    assert_array_equal(aggregate_rankings(y), _oracles.aggregate_rankings(y))
 
 
 @pytest.mark.parametrize("n_labels", [2, 4, 7])
-def test_aggregate_bucket_order(n_labels):
+@pytest.mark.parametrize("seed", range(20))
+def test_aggregate_rankings_bucket_order(n_labels, seed):
     """Check that the consensus of copies of a bucket order is that bucket order."""
-    for seed in range(20):
-        y = random_partial_rankings(1, n_labels, missing=0, random_state=seed)
-        assert_array_equal(aggregate(np.repeat(y, 3, axis=0)), y[0])
+    y = random_rankings(1, n_labels, ties=True, random_state=seed)
+    assert_array_equal(aggregate_rankings(np.repeat(y, 3, axis=0)), y[0])
 
 
-def test_aggregate_sample_weight():
+def test_aggregate_rankings_sample_weight():
     """Check that integer weights repeat the rankings and zero weights drop them.
 
     Scaling the weights does not change the consensus either.
     """
-    y = random_partial_rankings(12, 5, missing=0.3, random_state=0)
+    y = random_rankings(12, 5, ties=True, missing=0.3, random_state=0)
     sample_weight = np.random.RandomState(0).randint(0, 4, size=len(y))
-    expected = aggregate(np.repeat(y, sample_weight, axis=0))
-    assert_array_equal(aggregate(y, sample_weight), expected)
-    assert_array_equal(aggregate(y, 0.1 * sample_weight), expected)
-    assert_array_equal(aggregate(y), aggregate(y, np.ones(len(y))))
+    expected = aggregate_rankings(np.repeat(y, sample_weight, axis=0))
+    assert_array_equal(aggregate_rankings(y, sample_weight), expected)
+    assert_array_equal(aggregate_rankings(y, 0.1 * sample_weight), expected)
+    assert_array_equal(aggregate_rankings(y), aggregate_rankings(y, np.ones(len(y))))
 
 
-@pytest.mark.parametrize("n_threads", [1, 2, 3])
-def test_aggregate_batch(n_threads):
+@pytest.mark.parametrize("n_threads", [1, 2, 4])
+def test_aggregate_rankings_batch(n_threads):
     """Check that the batch version aggregates each group on its own."""
     y = np.stack(
         [
-            random_partial_rankings(7, 6, missing=0.3, random_state=seed)
+            random_rankings(7, 6, ties=True, missing=0.3, random_state=seed)
             for seed in range(5)
         ]
     )
     sample_weight = np.random.RandomState(0).rand(5, 7)
-    expected = [aggregate(group, weight) for group, weight in zip(y, sample_weight)]
-    assert_array_equal(aggregate_batch(y, sample_weight, n_threads=n_threads), expected)
+    expected = [
+        aggregate_rankings(group, weight) for group, weight in zip(y, sample_weight)
+    ]
+    assert_array_equal(
+        aggregate_rankings_batch(y, sample_weight, n_threads=n_threads), expected
+    )
 
 
-def test_aggregate_many_labels():
+def test_aggregate_rankings_batch_many_labels():
     """Check that many labels do not overflow a small stack of the threads.
 
     A recursion as deep as the number of labels, one per bucket, overflows a stack
@@ -174,9 +179,11 @@ def test_aggregate_many_labels():
     """
     code = """
 import numpy as np
-from sklr._aggregation.bucket_pivot import aggregate_batch
+from sklr._aggregation.bucket_pivot import aggregate_rankings_batch
 y = np.arange(1.0, 1001)[np.newaxis]
-result = aggregate_batch(np.stack([y, y[:, ::-1]]), np.ones((2, 1)), n_threads=2)
+result = aggregate_rankings_batch(
+    np.stack([y, y[:, ::-1]]), np.ones((2, 1)), n_threads=2
+)
 assert (result == np.vstack([y, y[:, ::-1]])).all()
 """
     # The size of the stack of the threads is only read when OpenMP starts
@@ -226,16 +233,16 @@ def test_aggregate_matrices_batch_items(items):
 @pytest.mark.parametrize("seed", range(20))
 def test_aggregate_matrices_batch_of_rankings(seed):
     """Check that the pair order matrix of some rankings gives their consensus."""
-    y = random_partial_rankings(6, 4, missing=0.0, random_state=seed)
+    y = random_rankings(6, 4, ties=True, random_state=seed)
     matrix, _ = _oracles.pair_order_matrix(y, [1] * 6)
     upper = [matrix[u][v] for u, v in zip(*np.triu_indices(4, k=1))]
     ranking = aggregate_matrices_batch(
         np.array([upper], dtype=np.float64), np.arange(4), 4
     )[0]
-    assert_array_equal(ranking, aggregate(y))
+    assert_array_equal(ranking, aggregate_rankings(y))
 
 
-@pytest.mark.parametrize("n_threads", [1, 2, 8])
+@pytest.mark.parametrize("n_threads", [1, 2, 4])
 def test_aggregate_matrices_batch_threads(n_threads):
     """Check that the number of threads does not change the consensus."""
     upper = _random_upper(50, 6, random_state=0)

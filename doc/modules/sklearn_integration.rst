@@ -62,10 +62,8 @@ Parallelism and randomness
 
 The ``n_jobs`` parameter of the model selection tools fits the rankers in parallel,
 as described in :ref:`parallelism <sklearn:parallelism>`. The ``n_jobs`` parameter of
-the nearest neighbors rankers is independent: it sets the threads that search the
-neighbors and aggregate their rankings within a single ranker. Likewise, the
-``n_jobs`` parameter of the rankers of :mod:`sklr.reduction` fits their estimators
-in parallel.
+a ranker that has one is independent: it parallelizes the costly operations of that
+single ranker, as described in its section of the user guide.
 
 The trees choose the features of each split at random, as in scikit-learn, and so
 do the estimators of the rankers of :mod:`sklr.reduction` when they are trees. For

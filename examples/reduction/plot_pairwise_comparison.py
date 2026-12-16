@@ -98,39 +98,35 @@ from sklr.metrics import get_scorer
 from sklr.reduction import LabelwiseLabelRanker
 
 cv = KFold(n_splits=5, shuffle=True, random_state=0)
-scoring = {name: get_scorer(name) for name in ["kendall_tau", "spearman_rho"]}
+metrics = {"kendall_tau": r"Kendall's $\tau$", "spearman_rho": r"Spearman's $\rho$"}
+scoring = {metric: get_scorer(metric) for metric in metrics}
 rankers = {
     "Pairwise,\nLogisticRegression": PairwiseLabelRanker(),
     "Pairwise,\ncalibrated LinearSVC": PairwiseLabelRanker(
         CalibratedClassifierCV(LinearSVC())
     ),
-    "Pairwise,\nDecisionTreeClassifier": PairwiseLabelRanker(
+    "Pairwise,\nDecisionTreeClassifier\n(max_depth=4)": PairwiseLabelRanker(
         DecisionTreeClassifier(max_depth=4, random_state=0)
     ),
     "LabelwiseLabelRanker": LabelwiseLabelRanker(),
-    "DummyLabelRanker": DummyLabelRanker(),
 }
 scores = {
     name: cross_validate(ranker, X, y, cv=cv, scoring=scoring)
     for name, ranker in rankers.items()
 }
+baseline = cross_validate(DummyLabelRanker(), X, y, cv=cv, scoring=scoring)
 
-fig, ax = plt.subplots(figsize=(8, 4))
-width = 0.4
-for k, (metric, label) in enumerate(
-    [("kendall_tau", r"Kendall's $\tau$"), ("spearman_rho", r"Spearman's $\rho$")]
-):
+fig, axes = plt.subplots(1, 2, figsize=(9, 4.5), sharey=True, layout="constrained")
+for ax, (metric, metric_name) in zip(axes, metrics.items()):
     values = [result[f"test_{metric}"].mean() for result in scores.values()]
-    ax.bar(np.arange(len(rankers)) + (k - 0.5) * width, values, width, label=label)
-ax.set(
-    xticks=np.arange(len(rankers)),
-    ylabel="Score (5-fold CV)",
-    ylim=(-0.1, 1),
-)
-ax.set_xticklabels(rankers, fontsize="small")
-ax.axhline(0, color="gray", linewidth=0.8)
-ax.legend(loc="upper right")
-fig.tight_layout()
+    ax.barh(list(scores), values)
+    baseline_score = baseline[f"test_{metric}"].mean()
+    ax.axvline(baseline_score, color="gray", linestyle="--", label="DummyLabelRanker")
+    ax.set(xlabel=f"{metric_name} (5-fold CV)")
+axes[0].invert_yaxis()
+axes[0].tick_params(axis="y", labelsize="small")
+# The bars leave no room for the legend inside the axes
+fig.legend(*axes[0].get_legend_handles_labels(), loc="outside lower center")
 
 # %%
 # All the rankers that use the features score well above the baseline. The
@@ -162,7 +158,7 @@ def remove_labels(y, probability, random_state):
 
 probabilities = [0, 0.3, 0.6]
 rankers = {
-    "PairwiseLabelRanker": PairwiseLabelRanker(),
+    "Pairwise,\nLogisticRegression": PairwiseLabelRanker(),
     "LabelwiseLabelRanker": LabelwiseLabelRanker(),
 }
 scores = {name: [] for name in rankers}
@@ -178,7 +174,7 @@ for probability in probabilities:
 
 fig, ax = plt.subplots(figsize=(5, 4))
 for name in rankers:
-    ax.plot(probabilities, scores[name], marker="o", label=name)
+    ax.plot(probabilities, scores[name], marker="o", label=name.replace("\n", " "))
 ax.set(
     xlabel="Probability of removing each training label",
     ylabel=r"Kendall's $\tau$ (5-fold CV)",

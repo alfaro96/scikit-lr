@@ -14,19 +14,6 @@ from typing import cast
 
 import numpy as np
 from scipy.optimize import brentq, minimize
-from sklearn.utils import check_random_state
-
-
-def random_rankings(n_samples, n_labels, *, missing, random_state):
-    """Draw rankings without ties, each label unranked with probability `missing`."""
-    rng = check_random_state(random_state)
-    y = np.argsort(rng.rand(n_samples, n_labels), axis=1).argsort(axis=1) + 1.0
-    y[rng.rand(n_samples, n_labels) < missing] = np.nan
-    # Make the positions of the ranked labels dense from one again
-    for row in y:
-        is_ranked = ~np.isnan(row)
-        row[is_ranked] = np.argsort(np.argsort(row[is_ranked])) + 1
-    return y
 
 
 def kendall_distance(y, z):
@@ -179,7 +166,7 @@ def plackett_luce_log_likelihood(y, sample_weight, parameters):
     return log_likelihood
 
 
-def estimate_plackett_luce(y, sample_weight, *, tol, max_iter):
+def estimate_parameters(y, sample_weight, *, tol, max_iter):
     """Estimate the parameters by the MM algorithm of equation (30), term by term.
 
     Some ranking with a positive weight must have two labels. The labels that are
@@ -225,6 +212,7 @@ def maximize_plackett_luce(y, sample_weight):
     """
 
     def negative_log_likelihood(log_parameters):
+        """Compute the objective from the logarithms of all but the first parameter."""
         parameters = np.exp(np.r_[0, log_parameters])
         return -plackett_luce_log_likelihood(y, sample_weight, parameters)
 

@@ -1,0 +1,6 @@
+* :class:`reduction.LabelwiseLabelRanker` with an estimator without
+  ``fit_likelihood`` no longer fails when all the training rankings of positive
+  weight put a label at the same position, which many classifiers cannot be fitted
+  to: that label gets a :class:`~sklearn.dummy.DummyClassifier` that predicts this
+  position, as the other reduction rankers do.
+  By :user:`Juan Carlos Alfaro Jiménez <alfaro96>`.

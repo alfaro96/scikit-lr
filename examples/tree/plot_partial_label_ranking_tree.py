@@ -89,10 +89,10 @@ fig.tight_layout()
 # ----------------------------
 #
 # Labels are now removed at random from the training rankings, with a probability
-# of 0.3 and 0.6 for each label, and the positions of the remaining ones are made
-# dense again. The same labels are removed for all the depths. The validation
-# rankings stay complete, because the metrics only compare complete rankings. The
-# trees use the default criterion, ``"entropy"``.
+# of 0, 0.3 and 0.6 for each label, and the positions of the remaining ones are made
+# dense again. The same labels are removed for all the depths. The test rankings
+# stay complete, because the metrics only compare complete rankings. The trees use
+# the default criterion, ``"entropy"``.
 
 
 def remove_labels(y, probability, random_state):
@@ -116,9 +116,9 @@ for probability in [0, 0.3, 0.6]:
             for train, test, y_train in folds
         ]
         scores.append(np.mean(fold_scores))
-    ax.plot(max_depths, scores, marker="o", label=f"Probability {probability}")
+    ax.plot(max_depths, scores, marker="o", label=str(probability))
 ax.set(xlabel="max_depth", ylabel=r"$\tau_x$ (5-fold CV)")
-ax.legend(title="Removed labels")
+ax.legend(title="Probability of removing\neach training label")
 fig.tight_layout()
 plt.show()
 

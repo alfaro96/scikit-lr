@@ -306,15 +306,15 @@ cdef class MallowsCriterion(RankingCriterion):
     cdef float64_t[::1] pattern_weight_total
     cdef float64_t[::1] pattern_weight_left
 
-    # The distinct rankings of a node or a child on their ranked labels, their
-    # weights, and the buffers of the estimation of the Mallows model
-    cdef float64_t[:, ::1] node_y
-    cdef float64_t[::1] node_weight
+    # The distinct rankings of a part on their ranked labels, their weights, and the
+    # buffers of the estimation of the Mallows model
+    cdef float64_t[:, ::1] part_y
+    cdef float64_t[::1] part_weight
     cdef intp_t[::1] labels
     cdef intp_t[::1] center
     cdef float64_t[:, ::1] completed
     cdef float64_t[::1] scores
-    cdef intp_t[:, ::1] work
+    cdef intp_t[:, ::1] index_work
 
     # Whether the rankings of the node are complete, so that the impurity of each
     # part follows from its pairwise statistics
@@ -343,13 +343,13 @@ cdef class MallowsCriterion(RankingCriterion):
         self.pattern_weight_total = np.empty(n_patterns, dtype=np.float64)
         self.pattern_weight_left = np.empty(n_patterns, dtype=np.float64)
 
-        self.node_y = np.empty((n_patterns, n_labels), dtype=np.float64)
-        self.node_weight = np.empty(n_patterns, dtype=np.float64)
+        self.part_y = np.empty((n_patterns, n_labels), dtype=np.float64)
+        self.part_weight = np.empty(n_patterns, dtype=np.float64)
         self.labels = np.empty(n_labels, dtype=np.intp)
         self.center = np.empty(n_labels, dtype=np.intp)
         self.completed = np.empty((n_patterns, n_labels), dtype=np.float64)
         self.scores = np.empty(n_labels, dtype=np.float64)
-        self.work = np.empty((4, n_labels), dtype=np.intp)
+        self.index_work = np.empty((4, n_labels), dtype=np.intp)
 
         self.is_complete = False
 
@@ -373,17 +373,17 @@ cdef class MallowsCriterion(RankingCriterion):
 
     cdef void node_value(self, float64_t* dest) noexcept nogil:
         """Write the center ranking of the node, ``nan`` for its unranked labels."""
-        cdef intp_t n_rankings, n_labels, label, n_iter
+        cdef intp_t n_rankings, n_ranked, label, n_iter
         cdef bint converged = True
 
-        n_labels = self._gather(_NODE, &n_rankings)
-        if n_labels > 1:
-            converged = self._estimate_center(n_rankings, n_labels, &n_iter)
-        elif n_labels == 1:
+        n_ranked = self._gather(_NODE, &n_rankings)
+        if n_ranked > 1:
+            converged = self._estimate_center(n_rankings, n_ranked, &n_iter)
+        elif n_ranked == 1:
             self.center[0] = 1
         for label in range(self.n_outputs):
             dest[label] = NAN
-        for label in range(n_labels):
+        for label in range(n_ranked):
             dest[self.labels[label]] = self.center[label]
         self.n_values += 1
         if not converged:
@@ -471,36 +471,36 @@ cdef class MallowsCriterion(RankingCriterion):
     @cython.cdivision(True)
     cdef float64_t _incomplete_impurity(self, int part) noexcept nogil:
         """Compute the impurity of incomplete rankings from their Mallows model."""
-        cdef intp_t n_rankings, n_labels, n_iter
+        cdef intp_t n_rankings, n_ranked, n_iter
         cdef bint converged
         cdef float64_t spread
 
-        n_labels = self._gather(part, &n_rankings)
+        n_ranked = self._gather(part, &n_rankings)
         # Only the centers of the nodes, in node_value, count for the convergence
         # warning, not those of the candidate splits
-        converged = self._estimate_center(n_rankings, n_labels, &n_iter)
+        converged = self._estimate_center(n_rankings, n_ranked, &n_iter)
         # The last iteration of a center that converged completed the rankings
         # with that center, as the estimation of the spread would do again, and
         # without iterations the rankings of the part are already complete
         if n_iter == 0:
             spread = estimate_complete_spread(
-                self.node_y[:n_rankings, :n_labels],
-                self.node_weight[:n_rankings],
-                self.center[:n_labels],
+                self.part_y[:n_rankings, :n_ranked],
+                self.center[:n_ranked],
+                self.part_weight[:n_rankings],
             )
         elif converged:
             spread = estimate_complete_spread(
-                self.completed[:n_rankings, :n_labels],
-                self.node_weight[:n_rankings],
-                self.center[:n_labels],
+                self.completed[:n_rankings, :n_ranked],
+                self.center[:n_ranked],
+                self.part_weight[:n_rankings],
             )
         else:
             spread = estimate_spread(
-                self.node_y[:n_rankings, :n_labels],
-                self.node_weight[:n_rankings],
-                self.center[:n_labels],
-                self.completed[0, :n_labels],
-                self.work[:2, :n_labels],
+                self.part_y[:n_rankings, :n_ranked],
+                self.center[:n_ranked],
+                self.part_weight[:n_rankings],
+                self.completed[0, :n_ranked],
+                self.index_work[:2, :n_ranked],
             )
         # An infinite spread gives exactly zero
         return 1.0 / (1.0 + spread)
@@ -524,14 +524,14 @@ cdef class MallowsCriterion(RankingCriterion):
             )
 
     cdef intp_t _gather(self, int part, intp_t* n_rankings) noexcept nogil:
-        """Copy the distinct rankings of the node or of a child on their ranked labels.
+        """Copy the distinct rankings of a part on their ranked labels.
 
         Returns the number of labels that some of the rankings rank, whose indices
         go to the first elements of `labels`, and sets ``n_rankings[0]`` to the
         number of distinct rankings, whose positions of those labels go to the first
-        rows and columns of `node_y` and whose total weights go to `node_weight`.
+        rows and columns of `part_y` and whose total weights go to `part_weight`.
         """
-        cdef intp_t n_labels = 0
+        cdef intp_t n_ranked = 0
         cdef intp_t i, pattern, label, column, count
         cdef float64_t weight
         cdef bint is_ranked
@@ -545,8 +545,8 @@ cdef class MallowsCriterion(RankingCriterion):
                     is_ranked = True
                     break
             if is_ranked:
-                self.labels[n_labels] = label
-                n_labels += 1
+                self.labels[n_ranked] = label
+                n_ranked += 1
 
         n_rankings[0] = 0
         for i in range(self.n_node_patterns):
@@ -554,16 +554,16 @@ cdef class MallowsCriterion(RankingCriterion):
             self._pattern_count(part, pattern, &count, &weight)
             if count == 0:
                 continue
-            self.node_weight[n_rankings[0]] = weight
-            for column in range(n_labels):
-                self.node_y[n_rankings[0], column] = self.patterns[
+            self.part_weight[n_rankings[0]] = weight
+            for column in range(n_ranked):
+                self.part_y[n_rankings[0], column] = self.patterns[
                     pattern, self.labels[column]
                 ]
             n_rankings[0] += 1
-        return n_labels
+        return n_ranked
 
     cdef bint _estimate_center(
-        self, intp_t n_rankings, intp_t n_labels, intp_t* n_iter
+        self, intp_t n_rankings, intp_t n_ranked, intp_t* n_iter
     ) noexcept nogil:
         """Estimate the center of the gathered rankings into `center`.
 
@@ -574,14 +574,14 @@ cdef class MallowsCriterion(RankingCriterion):
         # C-contiguous without checking or copying them, since only their last
         # axis has to be contiguous, and the estimation indexes them by rows
         return estimate_center(
-            self.node_y[:n_rankings, :n_labels],
-            self.node_weight[:n_rankings],
+            self.part_y[:n_rankings, :n_ranked],
+            self.part_weight[:n_rankings],
             self.max_iter,
-            self.center[:n_labels],
+            self.center[:n_ranked],
             n_iter,
-            self.completed[:n_rankings, :n_labels],
-            self.scores[:n_labels],
-            self.work[:, :n_labels],
+            self.completed[:n_rankings, :n_ranked],
+            self.scores[:n_ranked],
+            self.index_work[:, :n_ranked],
         )
 
 
@@ -591,7 +591,7 @@ cdef class MallowsCriterion(RankingCriterion):
 @cython.wraparound(False)
 @cython.initializedcheck(False)
 cdef class PairwiseCriterion(RankingCriterion):
-    """Impurity of the partial rankings of a node from each pair of labels.
+    """Impurity of the rankings of a node from each pair of labels.
 
     As in [alfaro_learning_2021], the impurity of a part adds up a measure of the
     disagreement of its rankings on each pair of labels that some of them rank,

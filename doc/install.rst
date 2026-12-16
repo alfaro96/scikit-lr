@@ -17,9 +17,9 @@ package when there is none for the platform, from its source distribution.
 Dependencies
 ------------
 
-scikit-lr requires Python, NumPy, SciPy and scikit-learn, which ``pip``
-installs along with it. The supported versions are listed in the metadata of
-the package on `PyPI <https://pypi.org/project/scikit-lr>`_.
+scikit-lr requires Python, joblib, NumPy, SciPy and scikit-learn, and ``pip``
+installs the packages along with it. The supported versions are listed in the
+metadata of the package on `PyPI <https://pypi.org/project/scikit-lr>`_.
 
 Following `SPEC 0 <https://scientific-python.org/specs/spec-0000/>`_, each minor
 release of Python is supported for three years after its first release, and each
