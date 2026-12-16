@@ -25,9 +25,10 @@ its language, since Renovate leaves out the packages of the hooks that do not.
 
 The minimum supported Python version is the lower bound of ``requires-python``
 in ``pyproject.toml``, and the classifiers list the supported versions from it.
-The unit tests must run on all the versions in the classifiers, the job with
-the minimum dependencies on the minimum version, and the workflows that set up
-a single Python version, instead of one from a matrix, must use the minimum.
+The "Unit tests" workflow must run the tests on all the versions in the
+classifiers and its job with the minimum dependencies on the minimum version,
+while the workflows that set up a single Python version, instead of one from a
+matrix, must use the minimum.
 The wheels must be built for the versions in the classifiers too, because
 ``cibuildwheel`` would otherwise build them for every version that it knows of,
 including the ones released after the classifiers were last updated.
@@ -450,7 +451,8 @@ def check_renovate(renovate, repos, runtime):
 
 
 def main():
-    pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+    with open("pyproject.toml", "rb") as file:
+        pyproject = tomllib.load(file)
     environment = read_environment(Path("environment.yml"))
     reproducibility_environment = read_environment(REPRODUCIBILITY_ENVIRONMENT)
     pre_commit = yaml.safe_load(

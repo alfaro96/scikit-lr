@@ -1,6 +1,8 @@
 #!/bin/bash
 
-set -e
+set -euo pipefail
+
+source build_tools/shared.sh
 
 # Imported from the reproduction directory, so that the installed package is
 # found instead of the sources of the repository
@@ -20,10 +22,8 @@ if [[ "$version" == *dev* ]]; then
 else
     git add reproducibility/*/results/"$version"
 fi
-git -c user.name="github-actions[bot]" \
-    -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-    commit --quiet --message "docs: add the reproduction of the papers with scikit-lr $version"
-git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
+commit_as_bot --message "docs: add the reproduction of the papers with scikit-lr $version"
+git push "$(push_url)" "$branch"
 
 gh pr create --base "$BASE_BRANCH" --head "$branch" \
     --title "docs: add the reproduction of the papers with scikit-lr $version" \

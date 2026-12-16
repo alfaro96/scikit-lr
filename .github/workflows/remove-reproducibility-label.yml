@@ -1,11 +1,12 @@
-# Remove the label that runs the reproduction of the papers on a pull request
+# Remove the reproducibility label from a pull request as soon as it is added
 name: Remove the reproducibility label
 
-# The label is removed as soon as it is added, so that adding it again runs the
-# reproduction again. The pull_request_target event gets a token that can edit
-# the pull request, even when it comes from a fork, unlike the pull_request
-# event. It runs the workflow and the scripts of the base branch, and never
-# checks out the code of the pull request
+# Adding the label requests a reproduction of the experiments of the papers on
+# the pull request, so it is removed as soon as it is added, to let the next
+# request add it again. The pull_request_target event gets a token that can
+# edit the pull request, even when it comes from a fork, unlike the
+# pull_request event. It runs the workflow and the scripts of the base branch,
+# and never checks out the code of the pull request
 on:
   pull_request_target:
     types:
@@ -18,9 +19,13 @@ jobs:
   remove-label:
     name: Remove the reproducibility label
     runs-on: ubuntu-latest
-    if: github.event.label.name == 'reproducibility'
+    # Skip the runs in forks and those of the other labels
+    if: >-
+      github.repository == 'alfaro96/scikit-lr' &&
+      github.event.label.name == 'reproducibility'
 
     permissions:
+      contents: read
       # Remove the label from the pull request
       pull-requests: write
 
@@ -32,6 +37,7 @@ jobs:
 
       - name: Remove the label
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           LABEL: reproducibility
           PR_NUMBER: ${{ github.event.pull_request.number }}

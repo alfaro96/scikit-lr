@@ -1,6 +1,6 @@
 #!/bin/bash
 
-set -e
+set -euo pipefail
 
 # The changelog entry is only required when the pull request changes a test
 # file, compared with its base branch

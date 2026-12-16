@@ -1,5 +1,5 @@
 #!/bin/bash
 
-set -e
+set -euo pipefail
 
-gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "$LABEL"
+gh pr edit "$PR_NUMBER" --remove-label "$LABEL"

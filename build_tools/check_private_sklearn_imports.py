@@ -9,6 +9,8 @@ may change without deprecation, so it is only imported from
 
 The files are parsed instead of searched line by line, so the imports split
 over several lines are found too.
+
+Run it with the paths of the files to check.
 """
 
 import ast

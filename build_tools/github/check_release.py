@@ -3,11 +3,12 @@
 A release is published from a tag, which must be the version of the package,
 so the files on PyPI match the tag that they were built from. The directory of
 the distributions must have the source distribution and a wheel for every
-platform in the matrix of the workflow and every Python version selected in
-``[tool.cibuildwheel]``, all of them of that version. A missing wheel would
-make the users of its platform compile the package from the source
-distribution, and a wrong file cannot be fixed once it is on PyPI, which never
-accepts a file name twice, even after the file is deleted.
+platform in the matrix of the "Wheels and source distribution" workflow and
+every Python version selected in ``[tool.cibuildwheel]``, all of them of that
+version. A missing wheel would make the users of its platform compile the
+package from the source distribution, and a wrong file cannot be fixed once it
+is on PyPI, which never accepts a file name twice, even after the file is
+deleted.
 
 Run it from the root of the repository with the directory of the
 distributions, in a GitHub Actions job started from the tag.

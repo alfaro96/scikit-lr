@@ -26,11 +26,12 @@ import argparse
 import datetime
 import json
 import re
+import sys
 import tomllib
 import urllib.request
 from collections import defaultdict
-from pathlib import Path
 
+from minimum_requirements import lower_bound
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.utils import (
@@ -113,16 +114,6 @@ def add_years(date, years):
         return date.replace(year=date.year + years, day=28)
 
 
-def lower_bound(specifier):
-    """Return the lower bound of the specifier set, or None if it has none."""
-    bounds = [
-        Version(spec.version)
-        for spec in SpecifierSet(str(specifier))
-        if spec.operator in (">=", "~=", "==")
-    ]
-    return max(bounds, default=None)
-
-
 def python_releases():
     """Return the date of the first release of each minor release of Python."""
     releases = {}
@@ -183,8 +174,8 @@ def main():
     )
     date = parser.parse_args().date
 
-    project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
-    project = project["project"]
+    with open("pyproject.toml", "rb") as file:
+        project = tomllib.load(file)["project"]
     dependencies = {
         canonicalize_name(requirement.name): requirement.specifier
         for requirement in map(Requirement, project["dependencies"])
@@ -250,4 +241,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

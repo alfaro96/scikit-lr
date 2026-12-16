@@ -1,5 +1,7 @@
 #!/bin/bash
 
+set -euo pipefail
+
 cat << EOF
 A pull request that affects users needs a changelog entry that describes its
 changes. Otherwise, there is nothing to do: a maintainer will add the "no

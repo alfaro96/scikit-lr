@@ -130,7 +130,7 @@ jobs:
 
       # The platforms without wheels install the source distribution,
       # which compiles the extension modules
-      - name: Install the source distribution and pytest
+      - name: Install the source distribution
         env:
           DIST_DIR: dist
         run: bash build_tools/github/install_sdist.sh
@@ -149,12 +149,14 @@ jobs:
     needs: [wheels, sdist]
     runs-on: ubuntu-latest
     if: github.event_name == 'release' || inputs.publish == 'testpypi'
+
     # The trusted publisher of the project on PyPI (and on TestPyPI) only
     # accepts uploads from this workflow in this environment, whose
     # protection rules on GitHub can restrict who deploys and from which tags
     environment:
       name: ${{ github.event_name == 'release' && 'pypi' || 'testpypi' }}
       url: ${{ github.event_name == 'release' && 'https://pypi.org' || 'https://test.pypi.org' }}/project/scikit-lr/${{ github.ref_name }}/
+
     permissions:
       contents: read
       # Trusted publishing authenticates with an OpenID Connect token
@@ -210,7 +212,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install scikit-lr from TestPyPI and pytest
+      - name: Install scikit-lr from TestPyPI
         env:
           VERSION: ${{ github.ref_name }}
         run: bash build_tools/github/install_testpypi.sh

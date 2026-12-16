@@ -10,8 +10,9 @@ name: Supported versions
 # scikit-learn, a new Python version with wheels of the dependencies, or minimum
 # versions that can be raised. The issue is commented when what is due changes,
 # since editing it notifies nobody, and closed once there is nothing left. The
-# runs of the pull requests that change the workflow or its scripts check them
-# before they reach master, where the schedule runs, and only show the report
+# pull requests that change the workflow, or the scripts that it runs on them,
+# also run it, to check them before they reach master, where the schedule runs,
+# and only show the report
 on:
   schedule:
     # Every Monday
@@ -24,7 +25,7 @@ on:
       - .github/workflows/supported-versions.yml
       - build_tools/github/check_supported_versions.py
       - build_tools/github/check_supported_versions.sh
-      - build_tools/github/update_supported_versions_issue.sh
+      - build_tools/github/minimum_requirements.py
 
 permissions:
   contents: read
@@ -70,11 +71,10 @@ jobs:
     runs-on: ubuntu-latest
     # Only the scheduled and manual runs, which check master or the branch
     # chosen by hand, report to the issue
-    if: >-
-      github.repository == 'alfaro96/scikit-lr' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
 
     permissions:
+      contents: read
       # Open, edit and close the issue with the token of the job
       issues: write
 

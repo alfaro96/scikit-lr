@@ -84,14 +84,14 @@ jobs:
       # Push the site to the gh-pages branch, which GitHub Pages serves
       contents: write
 
-    # Every deployment rewrites the gh-pages branch from its previous state.
-    # The deployments of the development version run one after another, and
-    # one that is waiting is replaced by a newer one, which publishes a later
-    # commit. Each release gets its own group, so it is never replaced, and if
-    # it runs at the same time as another deployment, the push of the last one
-    # fails because the branch changed since it was read, instead of dropping
-    # the pages of the other one
     concurrency:
+      # Every deployment rewrites the gh-pages branch from its previous state.
+      # The deployments of the development version run one after another, and
+      # one that is waiting is replaced by a newer one, which publishes a later
+      # commit. Each release gets its own group, so it is never replaced, and
+      # if it runs at the same time as another deployment, the push of the last
+      # one fails because the branch changed since it was read, instead of
+      # dropping the pages of the other one
       group: ${{ github.workflow }}-deploy-${{ github.event_name == 'release' && github.ref || 'dev' }}
       cancel-in-progress: false
 

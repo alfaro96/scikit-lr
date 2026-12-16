@@ -1,6 +1,6 @@
 #!/bin/bash
 
-set -e
+set -euo pipefail
 
 # The cells were computed by other jobs, so Snakemake finds their results and
 # only writes the reports and the packages of the environment. Those of a

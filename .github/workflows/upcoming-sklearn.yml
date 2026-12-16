@@ -13,10 +13,10 @@ name: Upcoming scikit-learn
 # included, is tested too. A pull request runs it when the message of its
 # latest commit has the "[sklearn-dev]" marker, to check a fix before it is
 # merged, as scikit-learn does with the markers of its own workflows, and when
-# it changes the workflow or its scripts, to check them before they reach
-# master, where the schedule runs. A failure of the scheduled or manual runs
-# opens an issue, since nobody may look at them, and the issue is closed once
-# they pass again
+# it changes the workflow or the scripts that it runs on the pull requests, to
+# check them before they reach master, where the schedule runs. A failure of
+# the scheduled or manual runs opens an issue, since nobody may look at them,
+# and the issue is closed once they pass again
 on:
   schedule:
     # After the nightly wheels of scikit-learn are uploaded
@@ -46,6 +46,7 @@ jobs:
     # Skip the runs in forks, whose changes are tested here
     # when they open a pull request
     if: github.repository == 'alfaro96/scikit-lr'
+
     outputs:
       run: ${{ steps.trigger.outputs.run }}
 
@@ -61,22 +62,22 @@ jobs:
       - name: Check whether to run the tests
         id: trigger
         env:
-          EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          EVENT_NAME: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MARKER: "[sklearn-dev]"
           PATHS: >-
             .github/workflows/upcoming-sklearn.yml
             build_tools/github/build_requirements.py
             build_tools/github/check_upcoming_trigger.sh
-            build_tools/github/install_upcoming_sklearn.sh
+            build_tools/github/install_upcoming.sh
             build_tools/github/test_script.sh
         run: bash build_tools/github/check_upcoming_trigger.sh
 
   upcoming-sklearn:
-    name: scikit-learn ${{ matrix.sklearn }}
-    runs-on: ubuntu-latest
+    name: scikit-learn ${{ matrix.release }}
     needs: check-trigger
+    runs-on: ubuntu-latest
     if: needs.check-trigger.outputs.run == 'true'
 
     strategy:
@@ -85,7 +86,7 @@ jobs:
       fail-fast: false
       matrix:
         # The nightly wheels, or the latest release on PyPI
-        sklearn: [nightly, latest]
+        release: [nightly, latest]
 
     steps:
       - name: Checkout scikit-lr
@@ -101,14 +102,15 @@ jobs:
 
       - name: Build and install scikit-lr against the upcoming scikit-learn
         env:
-          SKLEARN: ${{ matrix.sklearn }}
-        run: bash build_tools/github/install_upcoming_sklearn.sh
+          PACKAGES: scikit-learn
+          RELEASE: ${{ matrix.release }}
+        run: bash build_tools/github/install_upcoming.sh
 
       - name: Run the tests
         run: bash build_tools/github/test_script.sh
 
-  update-tracking-issue:
-    name: Update the tracking issue
+  update-issue:
+    name: Update the issue
     needs: upcoming-sklearn
     runs-on: ubuntu-latest
     # Only the scheduled and manual runs, which test master or the branch
@@ -120,6 +122,7 @@ jobs:
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
 
     permissions:
+      contents: read
       # Open, edit and close the issue with the token of the job
       issues: write
 

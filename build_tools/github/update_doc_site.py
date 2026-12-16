@@ -7,9 +7,10 @@ newest minor release with a final release, not only pre-releases, and the root
 of the site redirects to it, or to ``dev`` until there is one.
 ``versions.json`` lists the versions for the version switcher of the theme.
 
-Run it from the root of the repository, in a GitHub Actions job started by a
-push to a development branch or by a published release, with the built pages
-in ``HTML_DIR`` and the current site in ``SITE_DIR``, which it updates.
+Run it from the root of the repository with the directory of the built pages,
+the directory of the current site, which it updates, and the URL of the site, in
+a GitHub Actions job started by a push to a development branch or by a published
+release.
 """
 
 import json
@@ -42,10 +43,9 @@ def minor_key(name):
     return tuple(int(part) for part in name.split("."))
 
 
-def main():
-    html_dir = Path(os.environ["HTML_DIR"])
-    site_dir = Path(os.environ["SITE_DIR"])
-    site_url = os.environ["SITE_URL"]
+def main(html_dir, site_dir, site_url):
+    html_dir = Path(html_dir)
+    site_dir = Path(site_dir)
     ref_name = os.environ["GITHUB_REF_NAME"]
 
     if os.environ["GITHUB_EVENT_NAME"] == "release":
@@ -101,4 +101,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main(*sys.argv[1:]))

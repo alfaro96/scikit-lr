@@ -1,6 +1,6 @@
 #!/bin/bash
 
-set -e
+set -euo pipefail
 
 # Run the tests of the installed package from outside the repository,
 # so the sources of the checkout are not imported by mistake
