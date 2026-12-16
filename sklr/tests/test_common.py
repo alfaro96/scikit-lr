@@ -42,6 +42,9 @@ PARAM_GRIDS = {
     "PairwiseLabelRanker": {
         "estimator": [LogisticRegression(fit_intercept=False), None]
     },
+    "PairwisePartialLabelRanker": {
+        "estimator": [LogisticRegression(fit_intercept=False), None]
+    },
 }
 
 # The rankers that use the Plackett-Luce model may not converge on random rankings
