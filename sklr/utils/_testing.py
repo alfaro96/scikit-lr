@@ -58,7 +58,8 @@ def _remove_labels(y, missing, rng):
     again.
     """
     y[rng.rand(*y.shape) < missing] = np.nan
-    return rankdata(y, method="dense", axis=1, nan_policy="omit")
+    # Older versions of SciPy return integers when no label is left unranked
+    return rankdata(y, method="dense", axis=1, nan_policy="omit").astype(np.float64)
 
 
 def random_rankings(n_samples, n_labels, *, ties=False, missing=0.0, random_state=None):
