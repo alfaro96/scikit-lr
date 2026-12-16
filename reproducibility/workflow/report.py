@@ -41,6 +41,7 @@ COLUMNS = [
 
 
 def read_csv(path):
+    """Read the rows of a CSV file as dictionaries."""
     with open(path, newline="") as file:
         return list(csv.DictReader(file, skipinitialspace=True))
 
@@ -122,6 +123,7 @@ def aggregate(paper, results_dir):
 
 
 def write_csv(rows, path):
+    """Write the aggregated results as CSV."""
     with open(path, "w", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=COLUMNS)
         writer.writeheader()
@@ -129,12 +131,14 @@ def write_csv(rows, path):
 
 
 def markdown_table(header, rows):
+    """Format a header and its rows as a Markdown table."""
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     lines += ["| " + " | ".join(str(cell) for cell in row) + " |" for row in rows]
     return "\n".join(lines)
 
 
 def report(paper, version, rows, machines, paper_results, paper_datasets):
+    """Compare the results with the published ones in a report in Markdown."""
     published = {
         (r["dataset"], r["method"], r["scenario"], r["metric"]): float(r["score"])
         for r in paper_results
@@ -284,6 +288,7 @@ def report(paper, version, rows, machines, paper_results, paper_datasets):
 
 
 def main():
+    """Aggregate the results of a paper, and write them and their report."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--paper", required=True)
     parser.add_argument("--version", required=True)

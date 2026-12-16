@@ -94,6 +94,7 @@ def export_environment():
 
 
 def main():
+    """Write the exact packages of the environment to the output path."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()

@@ -14,11 +14,12 @@ sys.path.insert(0, f"{workflow.basedir}/workflow")
 from experiments import PAPERS, n_repetitions
 
 VERSION = sklr.__version__
-# Restricted with --config, for instance to run a single dataset
+# The papers, datasets and scenarios to run, all of them by default, which --config
+# restricts, for instance to run a single dataset
 PAPER_NAMES = config.get("papers", list(PAPERS))
-BATCH = config.get("batch")
 DATASET_NAMES = config.get("datasets")
 SCENARIO_NAMES = config.get("scenarios")
+BATCH = config.get("batch")
 N_JOBS = config.get("n_jobs", 1)
 DATA_HOME = config.get("data_home", "")
 RESULTS = "{paper}/results/" + VERSION
@@ -36,10 +37,12 @@ wildcard_constraints:
 
 
 def selected(names, restriction):
+    """Keep the names in a restriction, or all of them without one."""
     return [name for name in names if restriction is None or name in restriction]
 
 
 def cells(paper):
+    """List the results of the cells of a paper, restricted as configured."""
     # A method may only apply to some of the datasets of its paper
     return [
         cell

@@ -38,6 +38,7 @@ OPENML_DATASETS = {
         "breast": 42838,
         "ecoli": 42844,
         "glass": 42848,
+        "iris": 42871,
         "letter": 42853,
         "libras": 42855,
         "pendigits": 42857,
@@ -45,9 +46,8 @@ OPENML_DATASETS = {
         "segment": 42860,
         "vehicle": 42864,
         "vowel": 42866,
-        "yeast": 42870,
-        "iris": 42871,
         "wine": 42872,
+        "yeast": 42870,
     },
 }
 
