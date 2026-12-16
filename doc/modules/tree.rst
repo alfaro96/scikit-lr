@@ -138,18 +138,20 @@ experiments of the paper does.
 Incomplete rankings
 ~~~~~~~~~~~~~~~~~~~
 
-When the rankings of a node are incomplete, some labels may not be ranked by any of
-its samples. As the model of the node is estimated only on the labels that its
-rankings rank, its center ranking leaves the other labels out. As in Section 5.2 of
-[cheng_decision_2009]_, the ranking of the node is completed with its closest
-extension in Kendall distance to the ranking of its parent, found as in
-Proposition 1 of [cheng_decision_2009]_, that is, the ranking of all the labels
-that keeps the order of the center ranking and is closest to the ranking of the
-parent. The rankings are completed from the root to the leaves, so the ranking of
-the parent is already complete, and the other labels are ordered as in the closest
-ancestor that ranks them. The ranking of the root, which only misses the labels
-never ranked in the training set, is completed with its closest extension to its
-own Borda count.
+When the rankings of a node are incomplete, some labels may not be ranked by any of its
+samples. As the model of the node is estimated only on the labels that its rankings
+rank, its center ranking leaves the other labels out. As in Section 5.2 of
+[cheng_decision_2009]_, the ranking of the node is completed with its closest extension
+in Kendall distance to the ranking of its parent, found as in Proposition 1 of
+[cheng_decision_2009]_, that is, the ranking of all the labels that keeps the order of
+the center ranking and is closest to the ranking of the parent. The rankings are
+completed from the root to the leaves, so the ranking of the parent is already complete,
+and the other labels are ordered as in the closest ancestor that ranks them. The ranking
+of the root, which only misses the labels never ranked in the training set, is completed
+with its closest extension to its own Borda count. The position of such a label is thus
+not learned from the training rankings, and :meth:`~DecisionTreeLabelRanker.fit` warns
+about the labels that no training ranking of positive weight ranks together with another
+label with a :class:`UserWarning`.
 
 In the following tree, no sample of the right leaf ranks the first label, which
 takes its place from the root:
@@ -244,17 +246,17 @@ the pairs with :math:`s_{ij} > 0`:
 
 * ``"disagreements"``, equation (5) of the paper, adds up the fraction of the
   rankings that do not order each pair as the consensus bucket order
-  :math:`\hat\pi_t` of the node, described below:
+  :math:`\hat{\pi}_t` of the node, described below:
 
   .. math::
 
       I_t = \sum_{i < j} \frac{\rho_{ij}}{s_{ij}},
 
   where :math:`\rho_{ij}` is :math:`e_{ij} + p_{ji}`, :math:`p_{ij} + p_{ji}` or
-  :math:`p_{ij} + e_{ij}` when :math:`\hat\pi_t` puts :math:`y_i` ahead of
+  :math:`p_{ij} + e_{ij}` when :math:`\hat{\pi}_t` puts :math:`y_i` ahead of
   :math:`y_j`, ties them or puts :math:`y_j` ahead of :math:`y_i`.
 * ``"distance"``, equation (6), counts twice the rankings that reverse the pair with
-  respect to :math:`\hat\pi_t`, with :math:`\gamma_{ij}` equal to
+  respect to :math:`\hat{\pi}_t`, with :math:`\gamma_{ij}` equal to
   :math:`e_{ij} + 2 p_{ji}`, :math:`p_{ij} + p_{ji}` or :math:`2 p_{ij} + e_{ij}` in the
   same cases:
 
@@ -263,9 +265,9 @@ the pairs with :math:`s_{ij} > 0`:
       I_t = \sum_{i < j} \frac{\gamma_{ij}}{s_{ij}}.
 
   It adds up, over the pairs, the mean distance between the bucket matrices of the
-  rankings that rank the pair and that of :math:`\hat\pi_t`. When the rankings are
-  complete and neither they nor :math:`\hat\pi_t` have ties, it is twice their mean
-  Kendall distance to :math:`\hat\pi_t`.
+  rankings that rank the pair and that of :math:`\hat{\pi}_t`. When the rankings are
+  complete and neither they nor :math:`\hat{\pi}_t` have ties, it is twice their mean
+  Kendall distance to :math:`\hat{\pi}_t`.
 * ``"entropy"``, equations (7) and (8), the default, averages the entropy in bits of
   the relations of each pair, with :math:`0 \log_2 0 = 0`:
 
@@ -310,16 +312,18 @@ gini [0.333 0.333 0.   ]
 Consensus bucket order
 ~~~~~~~~~~~~~~~~~~~~~~
 
-The consensus bucket order :math:`\hat\pi_t` of a node is found as in
-:ref:`nearest neighbors <partial_label_ranking_neighbors>`, by the Bucket Pivot
-Algorithm :math:`\mathrm{LIA}_G^{\mathrm{MP2}}` of [aledo_utopia_2017]_ applied to the
-pair order matrix of the rankings of the node, with their weights. It is the
-``value`` of the node, and the prediction of a leaf. As there, only the labels that
-some ranking of the node ranks together with another label are ordered, and the
-others are tied in a last bucket, as explained in :ref:`labels_without_information`.
-Unlike the label ranking tree, the bucket order of a node is not completed from that
-of its parent, which [alfaro_learning_2021]_ do not describe, so that a leaf and
-the nearest neighbors place those labels in the same way.
+The consensus bucket order :math:`\hat{\pi}_t` of a node is found as in :ref:`nearest
+neighbors <partial_label_ranking_neighbors>`, by the Bucket Pivot Algorithm
+:math:`\mathrm{LIA}_G^{\mathrm{MP2}}` of [aledo_utopia_2017]_ applied to the pair order
+matrix of the rankings of the node, with their weights. It is the ``value`` of the node,
+and the prediction of a leaf. As there, only the labels that some ranking of the node
+ranks together with another label are ordered, and the others are tied in a last bucket,
+as explained in :ref:`labels_without_information`, and
+:meth:`~DecisionTreePartialLabelRanker.fit` warns about the labels that no training
+ranking of positive weight ranks together with another label with a
+:class:`UserWarning`. Unlike the label ranking tree, the bucket order of a node is not
+completed from that of its parent, which [alfaro_learning_2021]_ do not describe, so
+that a leaf and the nearest neighbors place those labels in the same way.
 
 Complexity
 ~~~~~~~~~~
@@ -419,4 +423,6 @@ prediction only follows the path of each sample to its leaf, as in scikit-learn.
 examples :ref:`sphx_glr_auto_examples_tree_plot_label_ranking_tree.py` and
 :ref:`sphx_glr_auto_examples_tree_plot_partial_label_ranking_tree.py` show how the
 maximum depth controls the fit, also with incomplete training rankings, and the
-second one compares the criteria of partial label ranking.
+second one compares the criteria of partial label ranking. The example
+:ref:`sphx_glr_auto_examples_reproducibility_plot_paper_reproduction.py` compares
+the results of the trees with those published in the papers that propose them.

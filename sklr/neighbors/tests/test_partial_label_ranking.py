@@ -8,14 +8,18 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from sklr._aggregation.tests import _oracles
-from sklr._aggregation.tests._oracles import random_partial_rankings
+from sklr.dummy import DummyPartialLabelRanker
 from sklr.metrics import get_scorer
 from sklr.neighbors import KNeighborsPartialLabelRanker
-from sklr.neighbors.tests.test_label_ranking import (
+from sklr.utils._estimator_checks import (
     _expected_failed_checks,
-    _naive_neighbors,
+    parametrize_with_checks,
 )
-from sklr.utils._estimator_checks import parametrize_with_checks
+from sklr.utils._testing import (
+    naive_kneighbors_weights,
+    random_ranking_problem,
+    random_rankings,
+)
 
 # The example of the docstring, with the partial rankings of four samples of one
 # feature
@@ -35,42 +39,30 @@ def test_estimators(estimator, check):
     check(estimator)
 
 
-def _naive_weights(dist, weights):
-    """Weigh the neighbors of a query one by one, as the docstring describes."""
-    if weights == "uniform":
-        weights = [1.0] * len(dist)
-    elif weights == "distance":
-        weights = [1 / d for d in dist]
-    elif dist[-1] == dist[0]:
-        weights = [1.0] * len(dist)
-    else:
-        weights = [(dist[-1] - d) / (dist[-1] - dist[0]) for d in dist]
-    return weights
-
-
 def _check_predict_oracle(X_train, X_test, y, n_neighbors, weights):
     """Check the predictions of a ranker against the naive implementations."""
     ranker = KNeighborsPartialLabelRanker(n_neighbors, weights=weights)
     y_pred = ranker.fit(X_train, y).predict(X_test)
 
-    for ranking, (ind, dist) in zip(
-        y_pred, _naive_neighbors(X_train, X_test, n_neighbors), strict=True
-    ):
-        expected = _oracles.aggregate(y[ind], _naive_weights(dist, weights))
-        assert_array_equal(ranking, expected)
+    neighbors = naive_kneighbors_weights(X_train, X_test, n_neighbors, weights)
+    for ranking, (ind, w) in zip(y_pred, neighbors, strict=True):
+        assert_array_equal(ranking, _oracles.aggregate_rankings(y[ind], w))
 
 
 @pytest.mark.parametrize("weights", ["uniform", "distance", "dudani"])
 @pytest.mark.parametrize("missing", [0, 0.3])
 def test_predict_oracle(weights, missing):
-    # The neighbors are found by brute force, and the consensus of each query is
-    # found by the implementation of the Bucket Pivot Algorithm in exact arithmetic
+    """Check the predictions against brute-force neighbors and the exact consensus.
+
+    The consensus of each query is found by the implementation of the Bucket Pivot
+    Algorithm in exact arithmetic.
+    """
     rng = np.random.RandomState(0)
     n_neighbors, n_labels = 7, 5
     X_train = rng.rand(40, 3)
     X_test = rng.rand(15, 3)
-    y = random_partial_rankings(
-        len(X_train), n_labels, missing=missing, random_state=rng
+    y = random_rankings(
+        len(X_train), n_labels, ties=True, missing=missing, random_state=rng
     )
 
     _check_predict_oracle(X_train, X_test, y, n_neighbors, weights)
@@ -78,9 +70,9 @@ def test_predict_oracle(weights, missing):
 
 @pytest.mark.parametrize("weights", ["uniform", "distance", "dudani"])
 def test_predict_oracle_tied_distances(weights):
-    # All the neighbors of the query are at the same distance
+    """Check the predictions when all the neighbors are at the same distance."""
     X_train = [[1, 0], [-1, 0], [0, 1], [0, -1], [5, 5]]
-    y = random_partial_rankings(len(X_train), 4, missing=0, random_state=0)
+    y = random_rankings(len(X_train), 4, ties=True, random_state=0)
     _check_predict_oracle(np.array(X_train), [[0, 0]], y, 4, weights)
 
 
@@ -98,6 +90,7 @@ def test_predict_oracle_tied_distances(weights):
     ],
 )
 def test_predict_examples(weights, expected):
+    """Check the predictions of small examples computed by hand."""
     ranker = KNeighborsPartialLabelRanker(n_neighbors=3, weights=weights)
     y_pred = ranker.fit(X_EXAMPLE, Y_EXAMPLE).predict([[0.9], [2.2]])
     assert_array_equal(y_pred, expected)
@@ -117,7 +110,7 @@ def test_predict_examples(weights, expected):
     ],
 )
 def test_one_neighbor(y, expected):
-    # A single training sample is the neighbor of every query
+    """Check that a single training sample predicts its own bucket order."""
     ranker = KNeighborsPartialLabelRanker(1).fit([[0]], [y])
     assert_array_equal(ranker.predict([[0], [5]]), [expected] * 2)
 
@@ -126,7 +119,7 @@ def test_one_neighbor(y, expected):
 # A ranking without ties is a partial ranking too
 @pytest.mark.parametrize("ranking", [[2, 1, 3, 2, 1], [3, 1, 2, 5, 4]])
 def test_predict_same_bucket_order(weights, ranking):
-    # If all the neighbors agree, their bucket order is predicted
+    """Check that the bucket order of neighbors that agree is predicted."""
     rng = np.random.RandomState(0)
     X = rng.rand(10, 2)
     y = np.tile(ranking, (len(X), 1))
@@ -135,9 +128,12 @@ def test_predict_same_bucket_order(weights, ranking):
 
 
 def test_predict_zero_weights():
-    # With the Dudani weights, the farthest neighbor gets a zero weight, so if the
-    # nearest one ranks no label, all the labels tie. A callable that gives zero
-    # weights to all the neighbors falls back on equal weights
+    """Check the predictions when the neighbors of positive weight rank no label.
+
+    With the Dudani weights, the farthest neighbor gets a zero weight, so if the
+    nearest one ranks no label, all the labels tie. A callable that gives zero
+    weights to all the neighbors falls back on equal weights.
+    """
     X = [[0], [1]]
     y = [[np.nan, np.nan, np.nan], [3, 1, 2]]
     ranker = KNeighborsPartialLabelRanker(2, weights="dudani").fit(X, y)
@@ -147,15 +143,19 @@ def test_predict_zero_weights():
 
 
 def test_predict_unhashable_callable():
+    """Check that the weights may be given by a callable that cannot be hashed."""
+
     # A dataclass that compares by value cannot be hashed
     @dataclasses.dataclass
     class InverseDistance:
+        """Weigh the neighbors by the inverse of their distances."""
+
         def __call__(self, dist):
             return 1 / dist
 
     rng = np.random.RandomState(0)
     X = rng.rand(20, 2)
-    y = random_partial_rankings(len(X), 4, missing=0.2, random_state=rng)
+    y = random_rankings(len(X), 4, ties=True, missing=0.2, random_state=rng)
     X_test = rng.rand(5, 2)
     ranker = KNeighborsPartialLabelRanker(5, weights="distance").fit(X, y)
     expected = ranker.predict(X_test)
@@ -164,7 +164,7 @@ def test_predict_unhashable_callable():
 
 
 def test_predict_no_ranked_pairs():
-    # Without any pair of labels ranked in the neighborhood, all the labels tie
+    """Check that all the labels tie without ranked pairs in the neighbors."""
     X = [[0], [1], [5]]
     y = [[1, np.nan, np.nan], [np.nan, np.nan, 1], [3, 2, 1]]
     ranker = KNeighborsPartialLabelRanker(2).fit(X, y)
@@ -172,26 +172,27 @@ def test_predict_no_ranked_pairs():
 
 
 @pytest.mark.parametrize("weights", ["uniform", "dudani"])
-def test_predict_n_jobs(weights):
+@pytest.mark.parametrize("n_jobs", [2, -1])
+def test_n_jobs(weights, n_jobs):
+    """Check that the predictions do not depend on the number of jobs."""
     rng = np.random.RandomState(0)
     X = rng.rand(60, 4)
-    y = random_partial_rankings(len(X), 5, missing=0.3, random_state=rng)
-    y_preds = [
-        KNeighborsPartialLabelRanker(10, weights=weights, n_jobs=n_jobs)
-        .fit(X, y)
-        .predict(X)
-        for n_jobs in [None, 2, -1]
-    ]
-    assert_array_equal(y_preds[0], y_preds[1])
-    assert_array_equal(y_preds[0], y_preds[2])
+    y = random_rankings(len(X), 5, ties=True, missing=0.3, random_state=rng)
+    ranker = KNeighborsPartialLabelRanker(10, weights=weights)
+    expected = ranker.fit(X, y).predict(X)
+    ranker.set_params(n_jobs=n_jobs)
+    assert_array_equal(ranker.fit(X, y).predict(X), expected)
 
 
 def test_predict_invariances():
-    # The prediction does not depend on the order of the training samples, which
-    # are at different distances from each query, nor on the scale of the weights
+    """Check that the predictions ignore the order of the samples and their scale.
+
+    The training samples are at different distances from each query, and the
+    weights are scaled by a callable.
+    """
     rng = np.random.RandomState(0)
     X = rng.rand(30, 2)
-    y = random_partial_rankings(len(X), 4, missing=0.2, random_state=rng)
+    y = random_rankings(len(X), 4, ties=True, missing=0.2, random_state=rng)
     X_test = rng.rand(10, 2)
     ranker = KNeighborsPartialLabelRanker(5, weights="dudani")
     y_pred = ranker.fit(X, y).predict(X_test)
@@ -207,11 +208,10 @@ def test_predict_invariances():
 
 
 def test_predict_none():
-    # Without queries, each training sample is predicted from its neighbors
-    # but itself
+    """Check that without queries each sample is predicted from the others."""
     rng = np.random.RandomState(0)
     X = rng.rand(20, 2)
-    y = random_partial_rankings(len(X), 3, missing=0.2, random_state=rng)
+    y = random_rankings(len(X), 3, ties=True, missing=0.2, random_state=rng)
     y_pred = KNeighborsPartialLabelRanker(4).fit(X, y).predict(None)
     for i in range(len(X)):
         others = np.delete(np.arange(len(X)), i)
@@ -220,10 +220,11 @@ def test_predict_none():
 
 
 def test_precomputed():
+    """Check that precomputed distances give the predictions of the features."""
     rng = np.random.RandomState(0)
     X = rng.rand(20, 3)
     X_test = rng.rand(5, 3)
-    y = random_partial_rankings(len(X), 4, missing=0.2, random_state=rng)
+    y = random_rankings(len(X), 4, ties=True, missing=0.2, random_state=rng)
     ranker = KNeighborsPartialLabelRanker(5, weights="dudani")
     expected = ranker.fit(X, y).predict(X_test)
 
@@ -233,7 +234,8 @@ def test_precomputed():
     assert_array_equal(ranker.fit(dist, y).predict(dist_test), expected)
 
 
-def test_fit_target_dtypes():
+def test_dtypes():
+    """Check that integer and float rankings give the same predictions."""
     y_int = np.array(Y_EXAMPLE)
     y_float = y_int.astype(np.float64)
     ranker = KNeighborsPartialLabelRanker(3)
@@ -243,18 +245,29 @@ def test_fit_target_dtypes():
     )
 
 
+def test_learns_rankings():
+    """Check that the bucket orders of a linear model of the features are learned."""
+    X, y = random_ranking_problem(400, 5, ties=True, random_state=0)
+    ranker = KNeighborsPartialLabelRanker(10).fit(X[:300], y[:300])
+    baseline = DummyPartialLabelRanker().fit(X[:300], y[:300])
+    # The neighbors score about 0.2 better than the consensus of all the rankings,
+    # which ignores the features, so half of that leaves room for other seeds
+    assert ranker.score(X[300:], y[300:]) > baseline.score(X[300:], y[300:]) + 0.1
+
+
 def test_predict_too_many_neighbors():
+    """Check that more neighbors than training samples are rejected."""
     ranker = KNeighborsPartialLabelRanker(5).fit(X_EXAMPLE, Y_EXAMPLE)
-    with pytest.raises(ValueError, match="Expected n_neighbors <= n_samples_fit"):
+    err_msg = "Expected n_neighbors <= n_samples_fit, but n_neighbors = 5"
+    with pytest.raises(ValueError, match=err_msg):
         ranker.predict(X_EXAMPLE)
 
 
 def test_model_selection():
-    # The ranker works in a pipeline whose number of neighbors is tuned by
-    # cross-validation with a scorer of scikit-lr
+    """Check the tuning of the neighbors in a pipeline with a scorer of scikit-lr."""
     rng = np.random.RandomState(0)
     X = rng.rand(40, 3)
-    y = random_partial_rankings(len(X), 4, missing=0, random_state=rng)
+    y = random_rankings(len(X), 4, ties=True, random_state=rng)
     pipeline = make_pipeline(StandardScaler(), KNeighborsPartialLabelRanker())
     search = GridSearchCV(
         pipeline,

@@ -9,23 +9,23 @@ cdef bint estimate_center(
     intp_t* n_iter,
     float64_t[:, ::1] completed,
     float64_t[::1] scores,
-    intp_t[:, ::1] work,
+    intp_t[:, ::1] index_work,
 ) noexcept nogil
 
 
 cdef float64_t estimate_spread(
     const float64_t[:, ::1] y,
-    const float64_t[::1] sample_weight,
     const intp_t[::1] center,
+    const float64_t[::1] sample_weight,
     float64_t[::1] completed,
-    intp_t[:, ::1] work,
+    intp_t[:, ::1] index_work,
 ) noexcept nogil
 
 
 cdef float64_t estimate_complete_spread(
     const float64_t[:, ::1] y,
-    const float64_t[::1] sample_weight,
     const intp_t[::1] center,
+    const float64_t[::1] sample_weight,
 ) noexcept nogil
 
 

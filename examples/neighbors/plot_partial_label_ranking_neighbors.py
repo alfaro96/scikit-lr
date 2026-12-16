@@ -7,7 +7,7 @@ This example compares the weights of the neighbors of
 :class:`~sklr.neighbors.KNeighborsPartialLabelRanker` on synthetic bucket orders. It
 first scores them for several numbers of neighbors, and then removes labels from the
 training rankings to see how the consensus of the neighbors copes with incomplete
-partial rankings.
+rankings.
 """
 
 # %%
@@ -64,7 +64,7 @@ baseline = cross_val_score(
     DummyPartialLabelRanker(), X, y, scoring=scoring, cv=cv
 ).mean()
 ax.axhline(baseline, color="gray", linestyle="--", label="DummyPartialLabelRanker")
-ax.set(xlabel="Number of neighbors", ylabel=r"$\tau_x$ (5-fold CV)")
+ax.set(xlabel="n_neighbors", ylabel=r"$\tau_x$ (5-fold CV)")
 ax.legend()
 fig.tight_layout()
 
@@ -110,9 +110,8 @@ for probability in probabilities:
 
 fig, ax = plt.subplots(figsize=(5, 4))
 for n_neighbors in n_neighbors_grid:
-    ax.plot(
-        probabilities, scores[n_neighbors], marker="o", label=f"{n_neighbors} neighbors"
-    )
+    label = f"n_neighbors={n_neighbors}"
+    ax.plot(probabilities, scores[n_neighbors], marker="o", label=label)
 ax.set(
     xlabel="Probability of removing each training label",
     ylabel=r"$\tau_x$ (5-fold CV)",

@@ -40,11 +40,11 @@ cdef void _order_labels(
 @cython.boundscheck(False)
 @cython.wraparound(False)
 @cython.cdivision(True)
-cdef bint estimate_parameters(
+cdef bint _estimate_parameters(
     const float64_t[:, ::1] y,
     const float64_t[::1] sample_weight,
-    float64_t tol,
     intp_t max_iter,
+    float64_t tol,
     float64_t[::1] parameters,
     intp_t* n_iter,
     intp_t[:, ::1] order,
@@ -56,7 +56,7 @@ cdef bint estimate_parameters(
     The rankings `y` must not have ties. Starting from equal parameters, equation
     (30) of [hunter_mm_2004] updates them, with the rankings weighted, and they are
     scaled to add up to one, until none changes by more than `tol` or `max_iter`
-    iterations are done. The labels never ranked above another one in a ranking
+    iterations are done. The labels never ranked ahead of another one in a ranking
     with a positive weight get a zero parameter, and all the labels get the same one
     if there is no such ranking. Returns whether the parameters converged, and sets
     ``n_iter[0]`` to the number of iterations. `order` has the shape of `y`,
@@ -81,7 +81,8 @@ cdef bint estimate_parameters(
     # Equation (30) does not change when all the weights are scaled, so they are
     # divided by the largest one, which keeps the sums of very large weights finite
     # and those of very small ones precise. The wins of a label, the numerator of
-    # the update, add up the weights of the rankings where it is above the last label
+    # the update, add up the weights of the rankings where it is ahead of the last
+    # label
     for label in range(n_labels):
         wins[label] = 0
     for sample in range(n_samples):
@@ -137,8 +138,8 @@ cdef bint estimate_parameters(
 def estimate_parameters_batch(
     const float64_t[:, :, ::1] y,
     const float64_t[:, ::1] sample_weight,
-    float64_t tol,
     intp_t max_iter,
+    float64_t tol,
     int n_threads,
 ):
     """Estimate the parameters of the Plackett-Luce model of each group of rankings.
@@ -169,11 +170,11 @@ def estimate_parameters_batch(
 
     for group in prange(n_groups, nogil=True, schedule="static", num_threads=n_threads):
         thread = threadid()
-        converged_view[group] = estimate_parameters(
+        converged_view[group] = _estimate_parameters(
             y[group],
             sample_weight[group],
-            tol,
             max_iter,
+            tol,
             parameters_view[group],
             &n_iter_view[group],
             order[thread],

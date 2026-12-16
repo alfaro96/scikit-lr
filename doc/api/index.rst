@@ -132,6 +132,8 @@ See the :ref:`tree` section of the user guide for further details.
 
 .. module:: sklr.utils
 
+See the :ref:`ranking_representation` section of the user guide for further details.
+
 .. autosummary::
    :toctree: ../modules/generated/
    :template: base.rst

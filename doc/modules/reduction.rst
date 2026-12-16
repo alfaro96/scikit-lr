@@ -8,9 +8,11 @@ Reduction to standard learning problems
 The rankers of :mod:`sklr.reduction` decompose label ranking and partial label
 ranking into standard learning problems, such as classification or regression
 problems, solve each one with an estimator, and combine the predictions of the
-estimators into a ranking.
-The rankings follow the representation described in :ref:`ranking_representation`,
-with the notation of :ref:`ranking_notation`.
+estimators into a ranking. The rankings follow the representation described in
+:ref:`ranking_representation`, with the notation of :ref:`ranking_notation`. The
+example :ref:`sphx_glr_auto_examples_reproducibility_plot_paper_reproduction.py`
+compares the results of these rankers with those published in the papers that
+propose them.
 
 .. _labelwise_decomposition:
 
@@ -41,14 +43,14 @@ The training rankings may be incomplete, as described in
 :ref:`labelwise_incomplete_rankings`, with the default estimator or any other of
 :ref:`labelwise_other_estimators` that learns from them, but they must not have
 ties, and the predicted rankings are complete and have no ties. The ``n_jobs``
-parameter fits the classifiers of the labels in parallel.
+parameter fits the classifiers of the labels, and predicts with them, in parallel.
 
 Expected loss
 ~~~~~~~~~~~~~
 
 The loss between the true ranking :math:`\sigma` and the predicted ranking
-:math:`\hat\pi` is a sum over the labels of a loss
-:math:`\ell(\sigma(j), \hat\pi(j))` between the true and the predicted position of
+:math:`\hat{\pi}` is a sum over the labels of a loss
+:math:`\ell(\sigma(j), \hat{\pi}(j))` between the true and the predicted position of
 each label, chosen by the ``loss`` parameter:
 
 * ``"absolute_error"``, the default, is :math:`\ell(r', r) = |r' - r|`, whose sum is
@@ -69,14 +71,13 @@ position, so the predicted ranking is the permutation that minimizes the total c
 
 .. math::
 
-    \hat\pi = \arg\min_{\pi \in \Omega} \sum_{j=1}^n L_j(\pi(j)),
+    \hat{\pi} = \arg\min_{\pi \in \Omega} \sum_{j=1}^n L_j(\pi(j)),
 
-where :math:`\Omega` is the set of the rankings of the :math:`n` labels, the
-solution of an assignment problem of the labels to the positions
+the solution of an assignment problem of the labels to the positions
 [cheng_labelwise_2013]_. With ``loss="absolute_error"``, it is solved by
 :func:`scipy.optimize.linear_sum_assignment`. With ``loss="squared_error"``, the
 sum :math:`\sum_{j=1}^n \pi(j)^2` is the same for every permutation, so
-:math:`\hat\pi` sorts the labels by increasing expected position
+:math:`\hat{\pi}` sorts the labels by increasing expected position
 :math:`\sum_{r=1}^n r P_j(r \mid \boldsymbol{x})`, without solving the assignment
 problem. The two losses may predict different rankings, as for the second sample of
 the first example:
@@ -159,9 +160,9 @@ each position is the difference of two consecutive cumulative probabilities. It
 learns from incomplete rankings by maximizing the likelihood of the previous
 section directly, as described in :ref:`labelwise_other_estimators`.
 [cheng_labelwise_2013]_ do not say how they fit it: here, the coefficients have the
-:math:`L_2` penalty of :class:`~sklearn.linear_model.LogisticRegression` with
-its default strength, the thresholds are not penalized, and the likelihood is maximized by
-L-BFGS-B, with a :class:`~sklearn.exceptions.ConvergenceWarning` from
+:math:`L_2` penalty of :class:`~sklearn.linear_model.LogisticRegression` with its
+default strength, the thresholds are not penalized, and the likelihood is maximized
+by L-BFGS-B, with a :class:`~sklearn.exceptions.ConvergenceWarning` from
 :meth:`~LabelwiseLabelRanker.fit` if it does not converge within ``100``
 iterations. Because of the penalty, the scale of the features matters, and they
 should be standardized as for :class:`~sklearn.linear_model.LogisticRegression`, as
@@ -210,11 +211,29 @@ array([[1, 2, 3],
 The classifier sees the positions as classes, and most classifiers ignore their
 order, as :class:`~sklearn.linear_model.LogisticRegression` does. A position that a
 label never takes in the training rankings is not a class of its classifier, so it
-gets a zero probability, and a label that always takes the same position leaves its
-classifier with a single class, which some classifiers, such as
-:class:`~sklearn.linear_model.LogisticRegression`, reject. If ``sample_weight`` is
-passed to :meth:`~LabelwiseLabelRanker.fit`, the classifier must accept it in the
-method that fits it.
+gets a zero probability, and a label that the training rankings of positive weight
+always put at the same position would leave its classifier with a single class,
+which some classifiers, such as :class:`~sklearn.linear_model.LogisticRegression`,
+reject, so it gets a :class:`~sklearn.dummy.DummyClassifier` that predicts that
+position with probability ``1``. If ``sample_weight`` is passed to
+:meth:`~LabelwiseLabelRanker.fit`, the classifier must accept it in the method that
+fits it, and a classifier without ``fit_likelihood`` is fitted without the samples
+of zero weight. The ``random_state`` parameter of the ranker gives the classifier of
+each label its own seed, which replaces the ``random_state`` parameters of the
+estimator, and must be fixed to an integer for the results of a classifier that
+draws random numbers to be reproducible.
+
+A classifier fitted with ``fit`` may fail on a label with few samples, for example
+:class:`~sklearn.calibration.CalibratedClassifierCV`, whose inner stratified
+cross-validation fails, among other cases, if all the positions of the label have fewer
+samples than folds. By default, :meth:`~LabelwiseLabelRanker.fit` raises the error. With
+``error_fallback="prior"``, it warns with a
+:class:`~sklearn.exceptions.FitFailedWarning` instead, and the label gets a
+:class:`~sklearn.dummy.DummyClassifier` that predicts the relative frequency of each
+position in its training rankings, unless the classifier fails on all the labels, in
+which case :meth:`~LabelwiseLabelRanker.fit` raises a :class:`ValueError`. The errors of
+``fit_likelihood`` are always raised, since the incomplete rankings do not give the
+frequency of each position.
 
 Complexity
 ~~~~~~~~~~
@@ -260,7 +279,8 @@ array([[1, 2, 3],
 
 The fitted classifiers are in :attr:`~PairwiseLabelRanker.estimators_`, one per pair
 in the order of :func:`numpy.triu_indices`, so the first one is that of :math:`y_1`
-and :math:`y_2`, whose class ``1`` means that :math:`y_1` is ahead:
+and :math:`y_2`, whose class ``1`` means that :math:`y_1` is ahead, and ``-1`` that
+it is behind:
 
 >>> ranker.estimators_[0].predict_proba([[0.4], [2.6], [4.2]])[:, 1].round(2)
 array([0.68, 0.42, 0.25])
@@ -268,12 +288,12 @@ array([0.68, 0.42, 0.25])
 The training rankings may be incomplete, as described in
 :ref:`pairwise_incomplete_rankings`, but they must not have ties, and the predicted
 rankings are complete and have no ties. The ``n_jobs`` parameter fits the
-classifiers of the pairs in parallel.
+classifiers of the pairs, and predicts with them, in parallel.
 
 Weighted voting
 ~~~~~~~~~~~~~~~
 
-The predicted ranking :math:`\hat\pi` sorts the labels by decreasing votes,
+The predicted ranking :math:`\hat{\pi}` sorts the labels by decreasing votes,
 
 .. math::
 
@@ -292,19 +312,19 @@ optimal one for Spearman's :math:`\rho` when the classifiers are right. If each
 :math:`y_j`, the expected position of :math:`y_i` is
 :math:`n - S_i(\boldsymbol{x})` (Lemma 3 of [hullermeier_label_2008]_), and sorting
 the labels by increasing expected position minimizes the expected sum of the squared
-differences between the predicted and the true positions,
+differences between the predicted and the true positions, as Theorem 3 of
+[hullermeier_label_2008]_ shows:
 
 .. math::
 
-    \hat\pi = \arg\min_{\pi \in \Omega} \sum_{\sigma \in \Omega}
-    P(\sigma \mid \boldsymbol{x}) \sum_{i=1}^n (\pi(i) - \sigma(i))^2,
+    \hat{\pi} = \arg\min_{\pi \in \Omega} \sum_{\sigma \in \Omega}
+    P(\sigma \mid \boldsymbol{x}) \sum_{i=1}^n (\pi(i) - \sigma(i))^2.
 
-where :math:`\Omega` is the set of the rankings of the :math:`n` labels (Theorem 3
-of [hullermeier_label_2008]_). This sum is an affine transformation of Spearman's
-:math:`\rho`, described in :ref:`spearman_rho`, so the voting maximizes its expected
-value. [hullermeier_label_2008]_ also show that, if the probabilities are the
-frequencies with which a set of rankings orders each pair, the voting ranks the
-labels as the Borda count of these rankings.
+This sum is an affine transformation of Spearman's :math:`\rho`, described in
+:ref:`spearman_rho`, so the voting maximizes its expected value.
+[hullermeier_label_2008]_ also show that, if the probabilities are the frequencies
+with which a set of rankings orders each pair, the voting ranks the labels as the
+Borda count of these rankings.
 
 The same probabilities also give the expected Kendall distance of any ranking, but
 finding the ranking that minimizes it is an NP-complete problem, equivalent to the
@@ -367,7 +387,10 @@ classifier that predicts probabilities of ``0`` and ``1``, such as a
 into a count of the pairs that each label wins. If ``sample_weight`` is passed to
 :meth:`~PairwiseLabelRanker.fit`, the classifier must accept it in its ``fit``
 method, which :class:`~sklearn.neighbors.KNeighborsClassifier`, for instance, does
-not.
+not. The ``random_state`` parameter of the ranker gives the classifier of each pair
+its own seed, which replaces the ``random_state`` parameters of the estimator, and
+must be fixed to an integer for the results of a classifier that draws random
+numbers to be reproducible.
 
 A classifier may fail to fit a pair with few samples, for example
 :class:`~sklearn.calibration.CalibratedClassifierCV`, whose inner stratified
@@ -435,28 +458,28 @@ array([[0, 1],
 
 The training rankings must be complete and without ties, as in
 [brinker_reduction_2019]_, and the predicted rankings are complete and have no ties.
-The ``n_jobs`` parameter fits the classifiers of the subsets in parallel.
+The ``n_jobs`` parameter fits the classifiers of the subsets, and predicts with
+them, in parallel.
 
 Aggregation
 ~~~~~~~~~~~
 
-The predicted ranking :math:`\hat\pi` is the one whose restrictions disagree with
+The predicted ranking :math:`\hat{\pi}` is the one whose restrictions disagree with
 the fewest predictions of the classifiers,
 
 .. math::
 
-    \hat\pi = \arg\min_{\pi \in \Omega} \sum_{L \in \mathcal{Y}_k}
+    \hat{\pi} = \arg\min_{\pi \in \Omega} \sum_{L \in \mathcal{Y}_k}
     \ell_{01}\left(\pi^{(L)}, f_L(\boldsymbol{x})\right),
 
 equations (1) and (2) of [brinker_reduction_2019]_, where :math:`\mathcal{Y}_k` is
-the set of the subsets of :math:`k` labels, :math:`\Omega` is the set of the
-rankings of the :math:`n` labels, and the 0/1 loss :math:`\ell_{01}` is zero if both
-rankings are equal and one otherwise. When several rankings disagree with the same
-number of predictions, the predicted one gives the smallest position to the first
-label, then to the second one, and so on. The classifiers are fitted independently,
-so their predictions need not be the restrictions of a single ranking, and the
-redundancy of the subsets, which share labels, lets the aggregation correct some of
-their errors [brinker_reduction_2019]_.
+the set of the subsets of :math:`k` labels and the 0/1 loss :math:`\ell_{01}` is
+zero if both rankings are equal and one otherwise. When several rankings disagree
+with the same number of predictions, the predicted one gives the smallest position
+to the first label, then to the second one, and so on. The classifiers are fitted
+independently, so their predictions need not be the restrictions of a single
+ranking, and the redundancy of the subsets, which share labels, lets the aggregation
+correct some of their errors [brinker_reduction_2019]_.
 
 With :math:`k = 2`, the subsets are the pairs of labels, as in
 :ref:`pairwise_comparison`, but each classifier only predicts which label of its pair
@@ -510,6 +533,16 @@ such as :class:`~sklearn.svm.LinearSVC`, decomposes each subset further into bin
 problems. If ``sample_weight`` is passed to :meth:`~MulticlassLabelRanker.fit`, the
 classifier must accept it in its ``fit`` method, and the samples of zero weight are
 left out.
+
+A classifier may fail to fit a subset with few samples, for example
+:class:`~sklearn.calibration.CalibratedClassifierCV`, whose inner stratified
+cross-validation fails, among other cases, if all the rankings of the subset have fewer
+samples than folds. By default, :meth:`~MulticlassLabelRanker.fit` raises the error.
+With ``error_fallback="prior"``, it warns with a
+:class:`~sklearn.exceptions.FitFailedWarning` instead, and the subset gets a
+:class:`~sklearn.dummy.DummyClassifier` that predicts the relative frequency of each
+ranking of its labels in the training rankings, unless the classifier fails on all the
+subsets, in which case :meth:`~MulticlassLabelRanker.fit` raises a :class:`ValueError`.
 
 Complexity
 ~~~~~~~~~~
@@ -579,7 +612,7 @@ is ahead of, tied with or behind :math:`y_j`, which give the entry
 of the pair order matrix, equation (3) of [alfaro_pairwise_2023]_, with
 :math:`C(y_j, y_i) = 1 - C(y_i, y_j)` and :math:`C(y_i, y_i) = 1/2`. A tie counts
 one half for each label, so :math:`C(y_i, y_j)` is the expected preference of
-:math:`y_i` over :math:`y_j`. The predicted bucket order :math:`\hat\pi` is an
+:math:`y_i` over :math:`y_j`. The predicted bucket order :math:`\hat{\pi}` is an
 approximate solution of the optimal bucket order problem of this matrix, which
 looks for the bucket order whose bucket matrix is closest to it. It is found as in
 :ref:`nearest neighbors <partial_label_ranking_neighbors>`, by the Bucket Pivot
@@ -679,7 +712,7 @@ partial label rankers.
 
 .. [cheng_labelwise_2013] W. Cheng, S. Henzgen and E. Hüllermeier, "Labelwise
    versus pairwise decomposition in label ranking", in Proceedings of the Workshop
-   on Lernen, Wissen & Adaptivität, pp. 129-136, 2013.
+   on Lernen, Wissen & Adaptivität (LWA 2013), pp. 129-136, 2013.
 
 .. [hullermeier_label_2008] E. Hüllermeier, J. Fürnkranz, W. Cheng and K. Brinker,
    "Label ranking by learning pairwise preferences", Artificial Intelligence,

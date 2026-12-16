@@ -90,7 +90,7 @@ fig.tight_layout()
 # :class:`~sklearn.tree.DecisionTreeClassifier`, a tree whose leaves hold at least
 # 10 samples, :class:`~sklearn.svm.SVC`, whose decisions are turned into
 # probabilities by :class:`~sklearn.calibration.CalibratedClassifierCV`, as in the
-# experiments of the article of the method, and
+# experiments of the paper that proposes the method, and
 # :class:`~sklearn.linear_model.LogisticRegression`. The calibration splits the
 # samples of each pair by an inner cross-validation, which may fail for a pair with
 # too few samples of its relations, and ``error_fallback="prior"`` makes such a pair
@@ -131,14 +131,14 @@ scores = {
 }
 baseline = cross_val_score(DummyPartialLabelRanker(), X, y, cv=cv).mean()
 
-fig, ax = plt.subplots(figsize=(6, 4.5))
+fig, ax = plt.subplots(figsize=(6, 5), layout="constrained")
 ax.barh(list(scores), list(scores.values()))
 ax.axvline(baseline, color="gray", linestyle="--", label="DummyPartialLabelRanker")
 ax.invert_yaxis()
 ax.set(xlabel=r"$\tau_x$ (5-fold CV)")
 ax.tick_params(axis="y", labelsize="small")
-ax.legend(loc="lower right")
-fig.tight_layout()
+# The bars leave no room for the legend inside the axes
+fig.legend(loc="outside lower center")
 
 # %%
 # The utilities are nonlinear functions of the features, so the logistic regression,
@@ -161,7 +161,7 @@ fig.tight_layout()
 
 def remove_labels(y, probability, random_state):
     """Remove each label of each ranking with the given probability."""
-    y = y.copy().astype(float)
+    y = y.copy()
     y[random_state.rand(*y.shape) < probability] = np.nan
     return rankdata(y, method="dense", axis=1, nan_policy="omit")
 

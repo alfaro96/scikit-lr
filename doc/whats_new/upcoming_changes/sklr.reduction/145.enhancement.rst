@@ -1,0 +1,11 @@
+* :class:`reduction.LabelwiseLabelRanker` and :class:`reduction.MulticlassLabelRanker`
+  gain the ``error_fallback`` parameter of :class:`reduction.PairwiseLabelRanker`.
+  With ``error_fallback="prior"``, a label or a subset of labels whose estimator fails
+  to fit predicts the relative frequency of each class in its training rankings
+  instead, with a :class:`~sklearn.exceptions.FitFailedWarning`.
+  By :user:`Juan Carlos Alfaro Jiménez <alfaro96>`.
+* :class:`reduction.LabelwiseLabelRanker` and :class:`reduction.PairwiseLabelRanker`
+  gain a ``random_state`` parameter, which sets the ``random_state`` parameters of the
+  estimator of each label or pair of labels to its own seed, as in
+  :class:`reduction.MulticlassLabelRanker`.
+  By :user:`Juan Carlos Alfaro Jiménez <alfaro96>`.

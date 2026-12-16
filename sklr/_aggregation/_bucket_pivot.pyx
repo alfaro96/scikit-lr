@@ -1,12 +1,10 @@
-"""Consensus bucket order of partial rankings by the Bucket Pivot Algorithm."""
+"""Consensus bucket order of possibly incomplete rankings."""
 
 import numpy as np
 
 cimport cython
 from cython.parallel cimport prange, threadid
-from libc.math cimport fabs, isnan
-
-from sklearn.utils._typedefs cimport float64_t, intp_t
+from libc.math cimport fabs
 
 # The threshold of [aledo_utopia_2017] that decides whether an item precedes, is
 # tied with or follows the pivots
@@ -31,19 +29,20 @@ cdef enum:
 @cython.boundscheck(False)
 @cython.wraparound(False)
 @cython.cdivision(True)
-cdef void pair_order_matrix(
-    const float64_t[:, ::1] precedes,
-    const float64_t[:, ::1] ties,
+cdef void _pair_order_matrix(
+    const float64_t[:, ::1] precedence_weight,
+    const float64_t[:, ::1] tie_weight,
     float64_t[:, ::1] matrix,
 ) noexcept nogil:
     """Compute the pair order matrix of the precedences and ties of some rankings.
 
-    ``precedes[i, j]`` is the weight of the rankings that put the label of index
-    ``i`` ahead of that of index ``j``, and ``ties[i, j]`` that of the rankings that
-    tie them. Each entry of `matrix` is the weighted fraction of the rankings
-    ranking both labels that put the first one ahead, with ties counting one half,
-    that is, :math:`C(y_i, y_j)` in equation (3) of [alfaro_learning_2021] for the
-    labels :math:`y_i` and :math:`y_j`, and ``0.5`` when no ranking ranks both.
+    ``precedence_weight[i, j]`` is the weight of the rankings that put the label of
+    index ``i`` ahead of that of index ``j``, and ``tie_weight[i, j]`` that of the
+    rankings that tie them. Each entry of `matrix` is the weighted fraction of the
+    rankings ranking both labels that put the first one ahead, with ties counting
+    one half, that is, :math:`C(y_i, y_j)` in equation (3) of [alfaro_learning_2021]
+    for the labels :math:`y_i` and :math:`y_j`, and ``0.5`` when no ranking ranks
+    both.
     """
     cdef intp_t n_labels = matrix.shape[0]
     cdef intp_t label, other
@@ -52,13 +51,17 @@ cdef void pair_order_matrix(
     for label in range(n_labels):
         matrix[label, label] = 0.5
         for other in range(label + 1, n_labels):
-            total = precedes[label, other] + ties[label, other] + precedes[other, label]
+            total = (
+                precedence_weight[label, other]
+                + tie_weight[label, other]
+                + precedence_weight[other, label]
+            )
             if total > 0:
                 matrix[label, other] = (
-                    precedes[label, other] + 0.5 * ties[label, other]
+                    precedence_weight[label, other] + 0.5 * tie_weight[label, other]
                 ) / total
                 matrix[other, label] = (
-                    precedes[other, label] + 0.5 * ties[label, other]
+                    precedence_weight[other, label] + 0.5 * tie_weight[label, other]
                 ) / total
             else:
                 matrix[label, other] = 0.5
@@ -91,7 +94,7 @@ cdef intp_t _place(float64_t total, intp_t n_pivots) noexcept nogil:
 
 
 # From here on the arrays are not only indexed by the loops: dani, totals, side and
-# ranking are indexed by the labels in items, which the callers keep below the size
+# consensus are indexed by the labels in items, which the callers keep below the size
 # of those arrays, and sorted_items within the segment of items being split
 @cython.boundscheck(False)
 @cython.wraparound(False)
@@ -177,10 +180,10 @@ cdef void _split(
 
 @cython.boundscheck(False)
 @cython.wraparound(False)
-cdef intp_t bucket_order(
+cdef intp_t _bucket_order(
     const float64_t[:, ::1] matrix,
     intp_t[::1] items,
-    intp_t[::1] ranking,
+    intp_t[::1] consensus,
     float64_t[:, ::1] work,
     intp_t[:, ::1] index_work,
 ) noexcept nogil:
@@ -190,10 +193,10 @@ cdef intp_t bucket_order(
     Pivot Algorithm with the least indecision assumption, global DANI indices and
     two-stage multiple pivots, :math:`\\mathrm{LIA}_G^{\\mathrm{MP2}}` in
     [aledo_utopia_2017], with the DANI indices computed once among them. Their
-    positions, dense from one, go to `ranking`, whose other entries are left
+    positions, dense from one, go to `consensus`, whose other entries are left
     unchanged, and `items` is reordered. Returns the number of buckets. The labels
     must be below ``n_labels``, the number of rows and columns of `matrix` and the
-    length of `ranking`. `work` has shape ``(2, n_labels)`` and `index_work` shape
+    length of `consensus`. `work` has shape ``(2, n_labels)`` and `index_work` shape
     ``(4, n_labels)``, and `items` must not share memory with them.
     """
     cdef intp_t n_items = items.shape[0]
@@ -221,7 +224,7 @@ cdef intp_t bucket_order(
     # It holds disjoint segments that are not empty, at most n_items of them. Each
     # split leaves its tied items in their final place within items, so the
     # buckets follow the order of items once all the segments are split, and the
-    # first item of each bucket is marked in ranking meanwhile
+    # first item of each bucket is marked in consensus meanwhile
     if n_items > 0:
         stack_start[0] = 0
         stack_end[0] = n_items
@@ -242,9 +245,9 @@ cdef intp_t bucket_order(
             side,
             sorted_items,
         )
-        ranking[items[start + n_left]] = 1
+        consensus[items[start + n_left]] = 1
         for i in range(start + n_left + 1, start + n_left + n_central):
-            ranking[items[i]] = 0
+            consensus[items[i]] = 0
         if n_left > 0:
             stack_start[n_segments] = start
             stack_end[n_segments] = start + n_left
@@ -254,107 +257,120 @@ cdef intp_t bucket_order(
             stack_end[n_segments] = end
             n_segments += 1
     for i in range(n_items):
-        n_buckets += ranking[items[i]]
-        ranking[items[i]] = n_buckets
+        n_buckets += consensus[items[i]]
+        consensus[items[i]] = n_buckets
     return n_buckets
 
 
 @cython.boundscheck(False)
 @cython.wraparound(False)
-cdef intp_t aggregate_pairs(
-    const float64_t[:, ::1] precedes,
-    const float64_t[:, ::1] ties,
-    intp_t[::1] ranking,
+cdef void _aggregate_matrix(
+    const float64_t[:, ::1] matrix,
+    intp_t[::1] items,
+    intp_t[::1] consensus,
+    float64_t[:, ::1] work,
+    intp_t[:, ::1] index_work,
+) noexcept nogil:
+    """Find a consensus bucket order of some labels from their pair order matrix.
+
+    The labels `items` are ordered by ``_bucket_order``, and the others go together
+    to a last bucket. `consensus` has length ``n_labels``, `work` shape
+    ``(2, n_labels)`` and `index_work` shape ``(4, n_labels)``, and `items` must not
+    share memory with them.
+    """
+    cdef intp_t n_labels = matrix.shape[0]
+    cdef intp_t label, n_buckets
+
+    # The labels that are not items keep this mark
+    for label in range(n_labels):
+        consensus[label] = 0
+    n_buckets = _bucket_order(matrix, items, consensus, work, index_work)
+    if items.shape[0] < n_labels:
+        for label in range(n_labels):
+            if consensus[label] == 0:
+                consensus[label] = n_buckets + 1
+
+
+@cython.boundscheck(False)
+@cython.wraparound(False)
+cdef void aggregate_pairs(
+    const float64_t[:, ::1] precedence_weight,
+    const float64_t[:, ::1] tie_weight,
+    intp_t[::1] consensus,
     float64_t[:, ::1] matrix,
     float64_t[:, ::1] work,
     intp_t[:, ::1] index_work,
 ) noexcept nogil:
-    """Find a consensus bucket order of partial rankings from their pairs of labels.
+    """Find a consensus bucket order of rankings from their pairs of labels.
 
-    `precedes` and `ties` are as in ``pair_order_matrix``. The labels that some
-    ranking of positive weight ranks together with another label are ordered by
-    ``bucket_order``, and the others go together to a last bucket. Returns the
-    number of buckets. `ranking` has length ``n_labels``, `matrix` shape
-    ``(n_labels, n_labels)``, `work` shape ``(2, n_labels)`` and `index_work` shape
-    ``(5, n_labels)``.
+    `precedence_weight` and `tie_weight` are as in ``_pair_order_matrix``. The labels
+    that some ranking of positive weight ranks together with another label are
+    ordered, and the others go together to a last bucket. `consensus` has length
+    ``n_labels``, `matrix` shape ``(n_labels, n_labels)``, `work` shape
+    ``(2, n_labels)`` and `index_work` shape ``(5, n_labels)``.
     """
     cdef intp_t n_labels = matrix.shape[0]
     cdef intp_t[::1] items = index_work[0]
-    cdef intp_t label, other, n_items = 0, n_buckets
-    cdef bint has_information
+    cdef intp_t label, other, n_items = 0
 
-    pair_order_matrix(precedes, ties, matrix)
+    _pair_order_matrix(precedence_weight, tie_weight, matrix)
     for label in range(n_labels):
-        # The labels without information keep this mark
-        ranking[label] = 0
-        has_information = False
         for other in range(n_labels):
             if (
-                precedes[label, other] > 0
-                or precedes[other, label] > 0
-                or ties[label, other] > 0
+                precedence_weight[label, other] > 0
+                or precedence_weight[other, label] > 0
+                or tie_weight[label, other] > 0
             ):
-                has_information = True
+                items[n_items] = label
+                n_items += 1
                 break
-        if has_information:
-            items[n_items] = label
-            n_items += 1
-    n_buckets = bucket_order(
-        matrix, items[:n_items], ranking, work, index_work[1:]
-    )
-    if n_items < n_labels:
-        n_buckets += 1
-        for label in range(n_labels):
-            if ranking[label] == 0:
-                ranking[label] = n_buckets
-    return n_buckets
+    _aggregate_matrix(matrix, items[:n_items], consensus, work, index_work[1:])
 
 
 @cython.boundscheck(False)
 @cython.wraparound(False)
-cdef intp_t aggregate(
+cdef void _aggregate_rankings(
     const float64_t[:, ::1] y,
     const float64_t[::1] sample_weight,
-    intp_t[::1] ranking,
+    intp_t[::1] consensus,
     float64_t[:, :, ::1] matrices,
     float64_t[:, ::1] work,
     intp_t[:, ::1] index_work,
 ) noexcept nogil:
-    """Find a consensus bucket order of possibly incomplete partial rankings.
+    """Find a consensus bucket order of possibly incomplete rankings.
 
     The weights of the pairs of labels of the rankings are aggregated by
-    ``aggregate_pairs``. Returns the number of buckets. `matrices` has shape
-    ``(3, n_labels, n_labels)``, `work` shape ``(2, n_labels)`` and `index_work`
-    shape ``(5, n_labels)``.
+    ``aggregate_pairs``. `matrices` has shape ``(3, n_labels, n_labels)``, `work`
+    shape ``(2, n_labels)`` and `index_work` shape ``(5, n_labels)``.
     """
     cdef intp_t n_samples = y.shape[0], n_labels = y.shape[1]
-    cdef float64_t[:, ::1] precedes = matrices[0], ties = matrices[1]
+    cdef float64_t[:, ::1] precedence_weight = matrices[0], tie_weight = matrices[1]
     cdef intp_t sample, label, other
-    cdef float64_t weight
+    cdef float64_t weight, position, other_position
 
     for label in range(n_labels):
         for other in range(n_labels):
-            precedes[label, other] = 0.0
-            ties[label, other] = 0.0
+            precedence_weight[label, other] = 0.0
+            tie_weight[label, other] = 0.0
     for sample in range(n_samples):
         weight = sample_weight[sample]
         if weight == 0:
             continue
+        # The comparisons with nan are false, so the pairs with an unranked label
+        # are left out
         for label in range(n_labels):
-            if isnan(y[sample, label]):
-                continue
+            position = y[sample, label]
             for other in range(label + 1, n_labels):
-                if isnan(y[sample, other]):
-                    continue
-                if y[sample, label] < y[sample, other]:
-                    precedes[label, other] += weight
-                elif y[sample, label] > y[sample, other]:
-                    precedes[other, label] += weight
-                else:
-                    ties[label, other] += weight
-                    ties[other, label] += weight
-    return aggregate_pairs(
-        precedes, ties, ranking, matrices[2], work, index_work
+                other_position = y[sample, other]
+                if position < other_position:
+                    precedence_weight[label, other] += weight
+                elif position > other_position:
+                    precedence_weight[other, label] += weight
+                elif position == other_position:
+                    tie_weight[label, other] += weight
+                    tie_weight[other, label] += weight
+    aggregate_pairs(
+        precedence_weight, tie_weight, consensus, matrices[2], work, index_work
     )
 
 
@@ -362,18 +378,18 @@ cdef intp_t aggregate(
 # arrays are created with those shapes
 @cython.boundscheck(False)
 @cython.wraparound(False)
-def aggregate_batch(
+def aggregate_rankings_batch(
     const float64_t[:, :, ::1] y,
     const float64_t[:, ::1] sample_weight,
     int n_threads,
 ):
-    """Find a consensus bucket order of each group of partial rankings."""
+    """Find a consensus bucket order of each group of rankings."""
     cdef intp_t n_groups = y.shape[0], n_labels = y.shape[2]
     cdef intp_t group
     cdef int thread
 
-    ranking = np.empty((n_groups, n_labels), dtype=np.intp)
-    cdef intp_t[:, ::1] ranking_view = ranking
+    consensus = np.empty((n_groups, n_labels), dtype=np.intp)
+    cdef intp_t[:, ::1] consensus_view = consensus
 
     # threadid() is below n_threads, so each thread works on its own row of the
     # buffers, which are created once per thread instead of once per group
@@ -389,15 +405,15 @@ def aggregate_batch(
 
     for group in prange(n_groups, nogil=True, schedule="static", num_threads=n_threads):
         thread = threadid()
-        aggregate(
+        _aggregate_rankings(
             y[group],
             sample_weight[group],
-            ranking_view[group],
+            consensus_view[group],
             matrices[thread],
             work[thread],
             index_work[thread],
         )
-    return ranking
+    return consensus
 
 
 # The items are also distinct, sorted and below n_labels
@@ -414,15 +430,15 @@ def aggregate_matrices_batch(
     Each row of `upper` holds the entries :math:`C(y_i, y_j)`, with :math:`i < j`,
     of a pair order matrix, in the order of :func:`numpy.triu_indices`, which is
     completed with :math:`C(y_j, y_i) = 1 - C(y_i, y_j)` and a diagonal of one half.
-    The labels `items` are ordered by ``bucket_order``, and the others go together
+    The labels `items` are ordered by ``_bucket_order``, and the others go together
     to a last bucket.
     """
     cdef intp_t n_rows = upper.shape[0], n_items = items.shape[0]
-    cdef intp_t row, label, other, pair, n_buckets
+    cdef intp_t row, label, other, pair
     cdef int thread
 
-    ranking = np.empty((n_rows, n_labels), dtype=np.intp)
-    cdef intp_t[:, ::1] ranking_view = ranking
+    consensus = np.empty((n_rows, n_labels), dtype=np.intp)
+    cdef intp_t[:, ::1] consensus_view = consensus
 
     cdef float64_t[:, :, ::1] matrices = np.empty(
         (n_threads, n_labels, n_labels), dtype=np.float64
@@ -430,18 +446,17 @@ def aggregate_matrices_batch(
     cdef float64_t[:, :, ::1] work = np.empty(
         (n_threads, 2, n_labels), dtype=np.float64
     )
+    # The first row of each thread holds a copy of the items, which _bucket_order
+    # reorders, as aggregate_pairs does
     cdef intp_t[:, :, ::1] index_work = np.empty(
-        (n_threads, 4, n_labels), dtype=np.intp
+        (n_threads, 5, n_labels), dtype=np.intp
     )
-    # bucket_order reorders the items, so each row starts from a copy of them
-    cdef intp_t[:, ::1] items_work = np.empty((n_threads, n_items), dtype=np.intp)
 
     for row in prange(n_rows, nogil=True, schedule="static", num_threads=n_threads):
         thread = threadid()
         pair = 0
         for label in range(n_labels):
             matrices[thread, label, label] = 0.5
-            ranking_view[row, label] = 0
             for other in range(label + 1, n_labels):
                 matrices[thread, label, other] = upper[row, pair]
                 matrices[thread, other, label] = 1.0 - upper[row, pair]
@@ -449,16 +464,12 @@ def aggregate_matrices_batch(
                 # instead of a private variable of each row
                 pair = pair + 1
         for label in range(n_items):
-            items_work[thread, label] = items[label]
-        n_buckets = bucket_order(
+            index_work[thread, 0, label] = items[label]
+        _aggregate_matrix(
             matrices[thread],
-            items_work[thread],
-            ranking_view[row],
+            index_work[thread, 0, :n_items],
+            consensus_view[row],
             work[thread],
-            index_work[thread],
+            index_work[thread, 1:],
         )
-        if n_items < n_labels:
-            for label in range(n_labels):
-                if ranking_view[row, label] == 0:
-                    ranking_view[row, label] = n_buckets + 1
-    return ranking
+    return consensus

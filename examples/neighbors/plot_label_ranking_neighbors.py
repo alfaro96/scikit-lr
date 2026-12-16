@@ -41,7 +41,7 @@ print(y[:3])
 # of the training rankings for every sample, without looking at the features.
 #
 # The maximum likelihood estimate of the Plackett-Luce model does not exist when
-# some label is never ranked above another one in a neighborhood, which is common
+# some label is never ranked ahead of another one in a neighborhood, which is common
 # with few neighbors. Its estimation then issues a
 # :class:`~sklearn.exceptions.ConvergenceWarning`, and the prediction sorts the
 # labels by the parameters reached after ``max_iter`` iterations. These warnings are
@@ -79,7 +79,7 @@ for ax, model in zip(axes, models):
             DummyLabelRanker(model=model), X, y, scoring=scoring, cv=cv
         ).mean()
     ax.axhline(baseline, color="gray", linestyle="--", label="DummyLabelRanker")
-    ax.set(title=f"model={model!r}", xlabel="Number of neighbors")
+    ax.set(title=f"model={model!r}", xlabel="n_neighbors")
     ax.legend()
 axes[0].set_ylabel(r"Kendall's $\tau$ (5-fold CV)")
 fig.tight_layout()

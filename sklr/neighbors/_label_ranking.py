@@ -7,11 +7,9 @@ from typing import Literal, Self
 import numpy as np
 from joblib import effective_n_jobs
 from numpy.typing import ArrayLike
-from scipy.stats import rankdata
 from sklearn.utils import Tags
 
-from sklr._distributions.mallows import estimate_center_batch
-from sklr._distributions.plackett_luce import estimate_parameters_batch
+from sklr._distributions.mode import estimate_mode_batch
 from sklr.base import LabelRankerMixin
 from sklr.neighbors._base import _fit_rankings, _kneighbors_weights
 from sklr.utils._sklearn_compat import (
@@ -21,9 +19,6 @@ from sklr.utils._sklearn_compat import (
     StrOptions,
     _fit_context,
 )
-
-# The default number of iterations of the estimation of each model
-_DEFAULT_MAX_ITER = {"mallows": 100, "plackett_luce": 1000}
 
 
 class KNeighborsLabelRanker(LabelRankerMixin, KNeighborsMixin, NeighborsBase):
@@ -153,10 +148,16 @@ class KNeighborsLabelRanker(LabelRankerMixin, KNeighborsMixin, NeighborsBase):
     --------
     KNeighborsPartialLabelRanker : Partial label ranker based on the k-nearest
         neighbors.
+    sklr.reduction.LabelwiseLabelRanker : Label ranker that learns the position of
+        each label separately.
+    sklr.reduction.MulticlassLabelRanker : Label ranker that classifies the rankings
+        of subsets of labels.
+    sklr.reduction.PairwiseLabelRanker : Label ranker that learns the preference
+        between each pair of labels.
+    sklr.tree.DecisionTreeLabelRanker : A decision tree label ranker.
     sklearn.neighbors.KNeighborsClassifier : Classifier implementing the k-nearest
         neighbors vote.
-    sklearn.neighbors.KNeighborsRegressor : Regression based on k-nearest
-        neighbors.
+    sklearn.neighbors.KNeighborsRegressor : Regression based on k-nearest neighbors.
     sklearn.neighbors.NearestNeighbors : Unsupervised learner for implementing
         neighbor searches.
 
@@ -194,12 +195,12 @@ class KNeighborsLabelRanker(LabelRankerMixin, KNeighborsMixin, NeighborsBase):
     ----------
     .. [cheng_decision_2009] W. Cheng, J. Hühn and E. Hüllermeier, "Decision tree
        and instance-based learning for label ranking", in Proceedings of the 26th
-       International Conference on Machine Learning, Montreal, Canada,
-       pp. 161-168, 2009.
+       International Conference on Machine Learning (ICML 2009), pp. 161-168,
+       2009.
 
     .. [cheng_label_2010] W. Cheng, K. Dembczyński and E. Hüllermeier, "Label
        ranking methods based on the Plackett-Luce model", in Proceedings of the
-       27th International Conference on Machine Learning, Haifa, Israel,
+       27th International Conference on Machine Learning (ICML 2010),
        pp. 215-222, 2010.
 
     .. [dudani_distance_1976] S. A. Dudani, "The distance-weighted
@@ -325,15 +326,11 @@ class KNeighborsLabelRanker(LabelRankerMixin, KNeighborsMixin, NeighborsBase):
         for fallback in fallbacks:
             is_zero = ~np.any(weights > 0, axis=1)
             weights[is_zero] = fallback[is_zero]
-        max_iter = self.max_iter
-        if max_iter is None:
-            max_iter = _DEFAULT_MAX_ITER[self.model]
-        n_threads = effective_n_jobs(self.n_jobs)
-        if self.model == "mallows":
-            return estimate_center_batch(
-                y, weights, max_iter=max_iter, n_threads=n_threads
-            )
-        parameters = estimate_parameters_batch(
-            y, weights, tol=self.tol, max_iter=max_iter, n_threads=n_threads
+        return estimate_mode_batch(
+            y,
+            weights,
+            model=self.model,
+            max_iter=self.max_iter,
+            tol=self.tol,
+            n_threads=effective_n_jobs(self.n_jobs),
         )
-        return rankdata(-parameters, method="ordinal", axis=1).astype(np.intp)

@@ -8,7 +8,7 @@ from joblib import effective_n_jobs
 from numpy.typing import ArrayLike
 from sklearn.utils import Tags
 
-from sklr._aggregation.bucket_pivot import aggregate_batch
+from sklr._aggregation.bucket_pivot import aggregate_rankings_batch
 from sklr.base import PartialLabelRankerMixin
 from sklr.neighbors._base import _fit_rankings, _kneighbors_weights
 from sklr.utils._sklearn_compat import (
@@ -24,10 +24,10 @@ class KNeighborsPartialLabelRanker(
 ):
     """Partial label ranker based on the k-nearest neighbors.
 
-    The bucket order predicted for a sample is the consensus of the partial rankings
-    of its `n_neighbors` nearest neighbors in the training set, found by the Bucket
-    Pivot Algorithm of [aledo_utopia_2017]_, as in the instance-based partial label
-    ranker of [alfaro_learning_2021]_. The training rankings may have ties and be
+    The bucket order predicted for a sample is the consensus of the rankings of its
+    `n_neighbors` nearest neighbors in the training set, found by the Bucket Pivot
+    Algorithm of [aledo_utopia_2017]_, as in the instance-based partial label ranker
+    of [alfaro_learning_2021]_. The training rankings may have ties and be
     incomplete, and the neighbors may be weighted by their distance to the sample.
 
     Read more in the :ref:`User Guide <partial_label_ranking_neighbors>`.
@@ -117,14 +117,18 @@ class KNeighborsPartialLabelRanker(
     See Also
     --------
     KNeighborsLabelRanker : Label ranker based on the k-nearest neighbors.
+    sklr.reduction.PairwisePartialLabelRanker : Partial label ranker that learns the
+        relation between each pair of labels.
+    sklr.tree.DecisionTreePartialLabelRanker : A decision tree partial label ranker.
     sklearn.neighbors.KNeighborsClassifier : Classifier implementing the k-nearest
         neighbors vote.
+    sklearn.neighbors.KNeighborsRegressor : Regression based on k-nearest neighbors.
     sklearn.neighbors.NearestNeighbors : Unsupervised learner for implementing
         neighbor searches.
 
     Notes
     -----
-    Let :math:`\\sigma_1, \\dots, \\sigma_k` be the partial rankings of the
+    Let :math:`\\sigma_1, \\dots, \\sigma_k` be the rankings of the
     :math:`k` nearest neighbors of an instance :math:`\\boldsymbol{x}`, with weights
     :math:`w_1, \\dots, w_k` computed from their distances to
     :math:`\\boldsymbol{x}` as described in `weights`. Unlike in
@@ -135,7 +139,7 @@ class KNeighborsPartialLabelRanker(
     weighted fraction of the rankings ranking both labels that put :math:`y_i`
     ahead of :math:`y_j`, with a ranking that ties them counting one half, as in
     equation (3) of [alfaro_learning_2021]_. The predicted bucket order
-    :math:`\\hat\\pi` is the solution that the Bucket Pivot Algorithm with the least
+    :math:`\\hat{\\pi}` is the solution that the Bucket Pivot Algorithm with the least
     indecision assumption, global DANI indices and two-stage multiple pivots,
     :math:`\\mathrm{LIA}_G^{\\mathrm{MP2}}` in [aledo_utopia_2017]_, gives for this
     matrix, with the threshold :math:`\\beta = 0.25`. When several labels could be
@@ -240,7 +244,7 @@ class KNeighborsPartialLabelRanker(
 
         y : array-like of shape (n_samples, n_labels)
             Training rankings, as described in :ref:`ranking_representation`,
-            possibly with ties and incomplete.
+            possibly incomplete and with ties.
 
         Returns
         -------
@@ -267,6 +271,6 @@ class KNeighborsPartialLabelRanker(
         """
         neigh_ind, weights = _kneighbors_weights(self, X)
         weights[~np.any(weights > 0, axis=1)] = 1
-        return aggregate_batch(
+        return aggregate_rankings_batch(
             self._y[neigh_ind], weights, n_threads=effective_n_jobs(self.n_jobs)
         )

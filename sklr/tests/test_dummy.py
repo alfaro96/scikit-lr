@@ -1,3 +1,5 @@
+import re
+
 import numpy as np
 import pytest
 from numpy.testing import assert_array_equal
@@ -6,13 +8,16 @@ from scipy.stats import rankdata
 from sklearn.base import clone
 from sklearn.exceptions import ConvergenceWarning
 
-from sklr._aggregation.tests import _oracles as _bucket_oracles
-from sklr._aggregation.tests._oracles import random_partial_rankings
-from sklr._distributions.tests import _oracles
-from sklr._distributions.tests._oracles import random_rankings
+from sklr._aggregation.tests import _oracles as _aggregation_oracles
+from sklr._distributions.tests import _oracles as _distributions_oracles
+from sklr.base import is_partial_label_ranker
 from sklr.dummy import DummyLabelRanker, DummyPartialLabelRanker
 from sklr.metrics import kendall_tau_score, tau_x_score
-from sklr.utils._estimator_checks import parametrize_with_checks
+from sklr.utils._estimator_checks import (
+    _expected_failed_checks,
+    parametrize_with_checks,
+)
+from sklr.utils._testing import random_rankings, ranker_id
 
 MODELS = ["mallows", "plackett_luce"]
 
@@ -28,22 +33,9 @@ RANKERS = [
 ]
 
 
-def _expected_failed_checks(estimator):
-    # The checks of sample weights build a target of classes 1 and 2 by hand,
-    # without adapting it to the tags of the estimator, so it is not a valid
-    # ranking. The checks of sparse data expect the prediction of an estimator
-    # with several outputs to have a single column, while a ranking has one per
-    # label
-    return {
-        "check_sample_weights_pandas_series": "Builds a target that is not a ranking",
-        "check_sample_weights_not_an_array": "Builds a target that is not a ranking",
-        "check_estimator_sparse_array": "Expects predictions of shape (n, 1)",
-        "check_estimator_sparse_matrix": "Expects predictions of shape (n, 1)",
-    }
-
-
 @parametrize_with_checks(RANKERS, expected_failed_checks=_expected_failed_checks)
-# The checks fit the Plackett-Luce model to rankings that may agree
+# The checks fit the Plackett-Luce model to rankings that may agree, whose
+# estimation then does not converge
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 def test_estimators(estimator, check):
     check(estimator)
@@ -59,10 +51,10 @@ def _random_weights(n_samples, random_state):
 @pytest.mark.parametrize("model", MODELS)
 @pytest.mark.parametrize("missing", [0, 0.4])
 @pytest.mark.parametrize("weighted", [False, True])
-# The Plackett-Luce model may not converge, but the oracle runs the same iterations
+# The oracle runs the same iterations of the Plackett-Luce model
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
-def test_label_ranker_oracle(model, missing, weighted):
-    # The consensus is estimated by the naive implementations of the models
+def test_label_ranker_fit_oracle(model, missing, weighted):
+    """Check the consensus against the naive implementations of the models."""
     rng = np.random.RandomState(0)
     y = random_rankings(30, 5, missing=missing, random_state=rng)
     sample_weight = _random_weights(len(y), rng) if weighted else np.ones(len(y))
@@ -71,9 +63,9 @@ def test_label_ranker_oracle(model, missing, weighted):
     ranker = DummyLabelRanker(model=model).fit(X, y, sample_weight=sample_weight)
 
     if model == "mallows":
-        expected, _ = _oracles.estimate_center(y, sample_weight)
+        expected, _ = _distributions_oracles.estimate_center(y, sample_weight)
     else:
-        parameters, _, _ = _oracles.estimate_plackett_luce(
+        parameters, _, _ = _distributions_oracles.estimate_parameters(
             y, sample_weight, tol=1e-6, max_iter=1000
         )
         expected = rankdata(-parameters, method="ordinal")
@@ -83,16 +75,16 @@ def test_label_ranker_oracle(model, missing, weighted):
 
 @pytest.mark.parametrize("missing", [0, 0.3])
 @pytest.mark.parametrize("weighted", [False, True])
-def test_partial_label_ranker_oracle(missing, weighted):
-    # The consensus is found by the Bucket Pivot Algorithm in exact arithmetic
+def test_partial_label_ranker_fit_oracle(missing, weighted):
+    """Check the consensus against the Bucket Pivot Algorithm in exact arithmetic."""
     rng = np.random.RandomState(0)
-    y = random_partial_rankings(30, 5, missing=missing, random_state=rng)
+    y = random_rankings(30, 5, ties=True, missing=missing, random_state=rng)
     sample_weight = _random_weights(len(y), rng) if weighted else np.ones(len(y))
     X = rng.rand(len(y), 2)
 
     ranker = DummyPartialLabelRanker().fit(X, y, sample_weight=sample_weight)
 
-    expected = _bucket_oracles.aggregate(y, sample_weight)
+    expected = _aggregation_oracles.aggregate_rankings(y, sample_weight)
     assert_array_equal(ranker.ranking_, expected)
     assert_array_equal(ranker.predict(rng.rand(7, 2)), np.tile(expected, (7, 1)))
 
@@ -115,83 +107,114 @@ def test_partial_label_ranker_oracle(missing, weighted):
 )
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 def test_consensus_examples(ranker, y, expected):
+    """Check the consensus of small examples computed by hand."""
     ranker.fit(X_EXAMPLE, y)
     assert_array_equal(ranker.ranking_, expected)
     assert_array_equal(ranker.predict([[1.1], [2.2]]), [expected, expected])
 
 
 @pytest.mark.parametrize(
-    "ranker, expected",
+    "ranker, effect, expected",
     [
         # Every label gets the same Borda votes, so they keep their order
-        (DummyLabelRanker(), [1, 2, 3]),
+        (
+            DummyLabelRanker(),
+            "their positions are not learned from the training rankings.",
+            [1, 2, 3],
+        ),
         # Every parameter is the same, so the labels keep their order
-        (DummyLabelRanker(model="plackett_luce"), [1, 2, 3]),
-        # No label is ranked together with another one, so all of them are tied
-        # in the last bucket
-        (DummyPartialLabelRanker(), [1, 1, 1]),
+        (
+            DummyLabelRanker(model="plackett_luce"),
+            "their positions are not learned from the training rankings.",
+            [1, 2, 3],
+        ),
+        # All the labels are tied in the last bucket
+        (DummyPartialLabelRanker(), "they are tied in a last bucket.", [1, 1, 1]),
     ],
 )
-def test_consensus_no_ranked_labels(ranker, expected):
+def test_label_never_ranked(ranker, effect, expected):
+    """Check the warning and the consensus when no label is ranked with another."""
     y = np.full((2, 3), np.nan)
-    assert_array_equal(ranker.fit([[0], [1]], y).ranking_, expected)
+    warn_msg = (
+        "No training ranking of positive weight ranks the labels [0, 1, 2] together "
+        f"with another label, so {effect}"
+    )
+    with pytest.warns(UserWarning, match=re.escape(warn_msg)):
+        ranker.fit([[0], [1]], y)
+    assert_array_equal(ranker.ranking_, expected)
 
 
-def test_partial_label_ranker_unranked_label():
-    # The last label is never ranked, so it goes alone in the last bucket, after
-    # the order of the other two on which the rankings agree
+def test_partial_label_ranker_label_never_ranked():
+    """Check that a label never ranked goes alone in a last bucket.
+
+    The rankings agree on the order of the other two labels.
+    """
     y = [[1, 2, np.nan], [1, 2, np.nan], [1, 2, np.nan]]
-    ranker = DummyPartialLabelRanker().fit([[0], [1], [2]], y)
+    warn_msg = (
+        "No training ranking of positive weight ranks the labels [2] together with "
+        "another label, so they are tied in a last bucket."
+    )
+    with pytest.warns(UserWarning, match=re.escape(warn_msg)):
+        ranker = DummyPartialLabelRanker().fit([[0], [1], [2]], y)
     assert_array_equal(ranker.ranking_, [1, 2, 3])
 
 
-@pytest.mark.parametrize("ranker", RANKERS)
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
-def test_consensus_weights(ranker):
-    # Integer weights are the same as repeated samples, zero weights the same as
-    # removed samples, and scaling the weights does not change the consensus
+def test_integer_sample_weight_repeats_samples(ranker):
+    """Check that integer weights repeat the samples and zero weights remove them."""
     rng = np.random.RandomState(0)
-    draw = random_partial_rankings if ranker._allow_ties else random_rankings
-    y = draw(20, 4, missing=0.2, random_state=rng)
+    y = random_rankings(
+        20, 4, ties=is_partial_label_ranker(ranker), missing=0.2, random_state=rng
+    )
     X = rng.rand(len(y), 2)
     sample_weight = rng.randint(0, 4, size=len(y))
 
     expected = clone(ranker).fit(X, y, sample_weight=sample_weight).ranking_
     repeated = np.repeat(np.arange(len(y)), sample_weight)
     assert_array_equal(clone(ranker).fit(X[repeated], y[repeated]).ranking_, expected)
-    assert_array_equal(
-        clone(ranker).fit(X, y, sample_weight=sample_weight * 0.37).ranking_, expected
-    )
 
 
-@pytest.mark.parametrize("ranker", RANKERS)
-def test_consensus_weights_none(ranker):
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+def test_sample_weight_ones_and_scale(ranker):
+    """Check that weights of one are no weights and scaled weights change nothing."""
     rng = np.random.RandomState(0)
-    y = random_rankings(15, 4, missing=0.2, random_state=rng)
+    y = random_rankings(
+        20, 4, ties=is_partial_label_ranker(ranker), missing=0.2, random_state=rng
+    )
     X = rng.rand(len(y), 2)
+    sample_weight = rng.randint(0, 4, size=len(y))
+
     assert_array_equal(
         clone(ranker).fit(X, y).ranking_,
         clone(ranker).fit(X, y, sample_weight=np.ones(len(y))).ranking_,
+    )
+    assert_array_equal(
+        clone(ranker).fit(X, y, sample_weight=sample_weight * 0.37).ranking_,
+        clone(ranker).fit(X, y, sample_weight=sample_weight).ranking_,
     )
 
 
 @pytest.mark.parametrize(
     "ranker",
     [*RANKERS, DummyPartialLabelRanker(strategy="constant", constant=[1, 1, 2])],
+    ids=ranker_id,
 )
 @pytest.mark.parametrize(
-    "sample_weight, message",
+    "sample_weight, err_msg",
     [
         ([1, -1, 1, 1], "Negative values in data passed to `sample_weight`"),
         ([0, 0, 0, 0], "Sample weights must contain at least one non-zero number"),
     ],
 )
-def test_invalid_weights(ranker, sample_weight, message):
-    with pytest.raises(ValueError, match=message):
+def test_invalid_weights(ranker, sample_weight, err_msg):
+    """Check that negative weights and weights that are all zero are rejected."""
+    with pytest.raises(ValueError, match=err_msg):
         ranker.fit(X_EXAMPLE, Y_EXAMPLE, sample_weight=sample_weight)
 
 
-@pytest.mark.parametrize("ranker", RANKERS)
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
 @pytest.mark.parametrize(
     "X",
     [
@@ -204,15 +227,16 @@ def test_invalid_weights(ranker, sample_weight, message):
 )
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 def test_predict_ignores_X(ranker, X):
-    # The samples are neither validated nor used, apart from their number
+    """Check that the samples are neither validated nor used but for their number."""
     ranker.fit(X_EXAMPLE, Y_EXAMPLE)
     assert_array_equal(ranker.predict(X), np.tile(ranker.ranking_, (3, 1)))
     assert_array_equal(clone(ranker).fit(X, Y_EXAMPLE[:3]).predict(X).shape, (3, 3))
 
 
-@pytest.mark.parametrize("ranker", RANKERS)
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
-def test_fit_target_dtypes(ranker):
+def test_dtypes(ranker):
+    """Check that the dtype of the rankings does not change the consensus."""
     y = np.array(Y_EXAMPLE)
     expected = clone(ranker).fit(X_EXAMPLE, y).ranking_
     for dtype in [np.int32, np.float32, np.float64]:
@@ -221,16 +245,21 @@ def test_fit_target_dtypes(ranker):
         assert_array_equal(ranking, expected)
 
 
-def test_label_ranker_rejects_ties():
-    with pytest.raises(ValueError, match="Expected rankings without ties in y"):
+def test_label_ranker_rankings_with_ties():
+    """Check that the label ranker rejects rankings with ties."""
+    err_msg = "Expected rankings without ties in y, got y[0] = [1 2 2]."
+    with pytest.raises(ValueError, match=re.escape(err_msg)):
         DummyLabelRanker().fit(X_EXAMPLE, Y_PARTIAL_EXAMPLE)
 
 
 def test_label_ranker_max_iter():
-    # The rankings agree, so the maximum likelihood estimate of the Plackett-Luce
-    # model does not exist and the estimation stops at max_iter
+    """Check that the Plackett-Luce model stops at max_iter with a warning.
+
+    The rankings agree, so the maximum likelihood estimate of the Plackett-Luce
+    model does not exist.
+    """
     ranker = DummyLabelRanker(model="plackett_luce", max_iter=5)
-    with pytest.warns(ConvergenceWarning, match="max_iter=5"):
+    with pytest.warns(ConvergenceWarning, match="The parameter vector of the"):
         ranker.fit(X_EXAMPLE, [[1, 2, 3]] * 4)
     assert_array_equal(ranker.ranking_, [1, 2, 3])
 
@@ -245,6 +274,7 @@ def test_label_ranker_max_iter():
     ],
 )
 def test_constant(ranker, constant):
+    """Check that the constant strategy predicts the constant as given."""
     ranker.set_params(constant=constant).fit(X_EXAMPLE, Y_EXAMPLE)
     assert ranker.ranking_.dtype == np.intp
     assert_array_equal(ranker.ranking_, constant)
@@ -253,57 +283,79 @@ def test_constant(ranker, constant):
     assert ranker.constant is constant
 
 
-@pytest.mark.parametrize("ranker", RANKERS)
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
 def test_consensus_ignores_constant(ranker):
+    """Check that the consensus strategy ignores the constant."""
     expected = clone(ranker).fit(X_EXAMPLE, Y_EXAMPLE).ranking_
     ranker = clone(ranker).set_params(constant=[1, 2])
     assert_array_equal(ranker.fit(X_EXAMPLE, Y_EXAMPLE).ranking_, expected)
 
 
-def test_constant_ignores_weights():
-    ranker = DummyLabelRanker(strategy="constant", constant=[3, 1, 2])
+@pytest.mark.parametrize(
+    "ranker",
+    [
+        DummyLabelRanker(strategy="constant", constant=[3, 1, 2]),
+        DummyPartialLabelRanker(strategy="constant", constant=[2, 1, 1]),
+    ],
+    ids=ranker_id,
+)
+def test_constant_ignores_weights(ranker):
+    """Check that the constant strategy ignores the sample weights."""
     ranker.fit(X_EXAMPLE, Y_EXAMPLE, sample_weight=[0, 1, 2, 3])
-    assert_array_equal(ranker.ranking_, [3, 1, 2])
+    assert_array_equal(ranker.ranking_, ranker.constant)
 
 
 @pytest.mark.parametrize(
-    "ranker, constant, message",
+    "ranker, constant, err_msg",
     [
         (
             DummyLabelRanker(strategy="constant"),
             None,
-            "has to be given when strategy='constant', got constant=None",
+            (
+                "The constant ranking has to be given when strategy='constant', got "
+                "constant=None."
+            ),
         ),
         (
             DummyPartialLabelRanker(strategy="constant"),
             [1, 2],
-            r"Expected a constant ranking of 3 labels, as y, got constant=\[1, 2\]",
+            "Expected a constant ranking of 3 labels, as y, got constant=[1, 2].",
         ),
         (
             DummyLabelRanker(strategy="constant"),
             [[1, 2, 3]],
-            r"Expected a constant ranking of 3 labels, as y, got constant=\[\[1, 2",
+            "Expected a constant ranking of 3 labels, as y, got constant=[[1, 2, 3]].",
         ),
         (
             DummyLabelRanker(strategy="constant"),
             [1, 1, 2],
-            r"complete ranking without ties as constant, .* constant=\[1, 1, 2\]",
+            (
+                "Expected a complete ranking without ties as constant, with the "
+                "positions of the labels dense from 1, got constant=[1, 1, 2]."
+            ),
         ),
         (
             DummyPartialLabelRanker(strategy="constant"),
             [1, np.nan, 2],
-            r"Expected a complete ranking as constant, .* got constant=\[1, nan, 2\]",
+            (
+                "Expected a complete ranking as constant, with the positions of the "
+                "labels dense from 1, got constant=[1, nan, 2]."
+            ),
         ),
         (
             DummyPartialLabelRanker(strategy="constant"),
             [1, 3, 3],
-            r"Expected a complete ranking as constant, .* got constant=\[1, 3, 3\]",
+            (
+                "Expected a complete ranking as constant, with the positions of the "
+                "labels dense from 1, got constant=[1, 3, 3]."
+            ),
         ),
     ],
 )
-def test_constant_invalid(ranker, constant, message):
+def test_constant_invalid(ranker, constant, err_msg):
+    """Check that a missing or invalid constant ranking is rejected."""
     ranker.set_params(constant=constant)
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ValueError, match=re.escape(err_msg)):
         ranker.fit(X_EXAMPLE, Y_EXAMPLE)
 
 
@@ -312,14 +364,16 @@ def test_constant_invalid(ranker, constant, message):
     [(DummyLabelRanker(), kendall_tau_score), (DummyPartialLabelRanker(), tau_x_score)],
 )
 def test_score(ranker, score):
+    """Check that the score is the metric of the ranker on its predictions."""
     ranker.fit(X_EXAMPLE, Y_EXAMPLE)
     y_pred = np.tile(ranker.ranking_, (len(Y_EXAMPLE), 1))
     assert ranker.score(X_EXAMPLE, Y_EXAMPLE) == score(Y_EXAMPLE, y_pred)
 
 
-@pytest.mark.parametrize("ranker", RANKERS)
+@pytest.mark.parametrize("ranker", RANKERS, ids=ranker_id)
 @pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
 def test_n_features_in(ranker):
+    """Check that the number of features is kept without the names of the features."""
     ranker.fit(np.zeros((4, 7)), Y_EXAMPLE)
     assert ranker.n_features_in_ == 7
     assert not hasattr(ranker, "feature_names_in_")

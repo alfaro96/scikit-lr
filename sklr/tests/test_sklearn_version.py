@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from sklr._sklearn_version import check_sklearn_version
@@ -14,6 +16,7 @@ from sklr._sklearn_version import check_sklearn_version
     ],
 )
 def test_check_sklearn_version_same_minor(build_version, runtime_version):
+    """Check that versions of the same minor release are accepted."""
     check_sklearn_version(build_version, runtime_version)
 
 
@@ -28,8 +31,10 @@ def test_check_sklearn_version_same_minor(build_version, runtime_version):
     ],
 )
 def test_check_sklearn_version_different_minor(build_version, runtime_version):
-    with pytest.raises(ImportError) as exc_info:
+    """Check that versions of different minor releases are rejected."""
+    err_msg = (
+        f"scikit-lr was built against scikit-learn {build_version}, but "
+        f"scikit-learn {runtime_version} is installed."
+    )
+    with pytest.raises(ImportError, match=re.escape(err_msg)):
         check_sklearn_version(build_version, runtime_version)
-    message = str(exc_info.value)
-    assert f"built against scikit-learn {build_version}" in message
-    assert f"scikit-learn {runtime_version} is installed" in message

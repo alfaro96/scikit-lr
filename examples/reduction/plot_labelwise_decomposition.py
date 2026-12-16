@@ -54,7 +54,9 @@ cv = KFold(n_splits=5, shuffle=True, random_state=0)
 estimators = {
     "Ordinal logistic regression (default)": None,
     "LogisticRegression": LogisticRegression(),
-    "DecisionTreeClassifier": DecisionTreeClassifier(max_depth=4, random_state=0),
+    "DecisionTreeClassifier (max_depth=4)": DecisionTreeClassifier(
+        max_depth=4, random_state=0
+    ),
 }
 losses = ["absolute_error", "squared_error"]
 

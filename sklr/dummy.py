@@ -5,16 +5,15 @@ from typing import Literal, Self
 
 import numpy as np
 from numpy.typing import ArrayLike
-from scipy.stats import rankdata
 from sklearn.base import BaseEstimator
 from sklearn.utils.validation import check_is_fitted
 
 # The modules of the consensus are imported instead of their functions, which
 # would otherwise look like public names of this public module
 from sklr._aggregation import bucket_pivot
-from sklr._distributions import mallows, plackett_luce
+from sklr._distributions import mode
 from sklr.base import LabelRankerMixin, PartialLabelRankerMixin
-from sklr.utils._ranking import _validate_data, check_ranking
+from sklr.utils._ranking import _validate_data, _warn_unranked_labels, check_ranking
 from sklr.utils._sklearn_compat import (
     Interval,
     StrOptions,
@@ -27,8 +26,9 @@ from sklr.utils._sklearn_compat import (
 class _BaseDummyRanker(BaseEstimator):
     """Common code of the dummy rankers.
 
-    The subclasses set `_allow_ties` and define `_consensus`, which finds the
-    consensus ranking of the validated rankings and sample weights.
+    The subclasses set `_allow_ties` and `_unranked_effect`, the end of the warning
+    about the labels without training data, and define `_consensus`, which finds
+    the consensus ranking of the validated rankings and sample weights.
     """
 
     _parameter_constraints: dict = {
@@ -61,8 +61,8 @@ class _BaseDummyRanker(BaseEstimator):
             possibly incomplete, and with ties only for a partial label ranker.
 
         sample_weight : array-like of shape (n_samples,), default=None
-            Sample weights, non-negative and not all zero. ``None`` means that all
-            the samples weigh the same.
+            Sample weights, non-negative and not all zero. If ``None``, then samples
+            are equally weighted.
 
         Returns
         -------
@@ -101,6 +101,7 @@ class _BaseDummyRanker(BaseEstimator):
                 ) from error
             self.ranking_ = constant[0].astype(np.intp)
         else:
+            _warn_unranked_labels(y, sample_weight, self._unranked_effect)
             self.ranking_ = self._consensus(y, sample_weight)
         return self
 
@@ -188,8 +189,8 @@ class DummyLabelRanker(LabelRankerMixin, _BaseDummyRanker):
     ----------
     .. [cheng_decision_2009] W. Cheng, J. Hühn and E. Hüllermeier, "Decision tree
        and instance-based learning for label ranking", in Proceedings of the 26th
-       International Conference on Machine Learning, Montreal, Canada,
-       pp. 161-168, 2009.
+       International Conference on Machine Learning (ICML 2009), pp. 161-168,
+       2009.
 
     .. [hunter_mm_2004] D. R. Hunter, "MM algorithms for generalized Bradley-Terry
        models", The Annals of Statistics, vol. 32, no. 1, pp. 384-406, 2004.
@@ -217,6 +218,7 @@ class DummyLabelRanker(LabelRankerMixin, _BaseDummyRanker):
     }
 
     _allow_ties = False
+    _unranked_effect = "their positions are not learned from the training rankings."
 
     def __init__(
         self,
@@ -234,14 +236,13 @@ class DummyLabelRanker(LabelRankerMixin, _BaseDummyRanker):
         self.tol = tol
 
     def _consensus(self, y, sample_weight):
-        # Without max_iter, each estimation uses its own default
-        max_iter = {} if self.max_iter is None else {"max_iter": self.max_iter}
-        if self.model == "mallows":
-            return mallows.estimate_center(y, sample_weight, **max_iter)
-        parameters = plackett_luce.estimate_parameters(
-            y, sample_weight, tol=self.tol, **max_iter
-        )
-        return rankdata(-parameters, method="ordinal").astype(np.intp)
+        return mode.estimate_mode_batch(
+            y[np.newaxis],
+            sample_weight[np.newaxis],
+            model=self.model,
+            max_iter=self.max_iter,
+            tol=self.tol,
+        )[0]
 
 
 class DummyPartialLabelRanker(PartialLabelRankerMixin, _BaseDummyRanker):
@@ -283,15 +284,14 @@ class DummyPartialLabelRanker(PartialLabelRankerMixin, _BaseDummyRanker):
 
     See Also
     --------
-    DummyLabelRanker : Label ranker that predicts the same ranking for every
-        sample.
+    DummyLabelRanker : Label ranker that predicts the same ranking for every sample.
     sklearn.dummy.DummyClassifier : Classifier that makes predictions using simple
         rules.
 
     References
     ----------
     .. [aledo_utopia_2017] J. A. Aledo, J. A. Gámez and A. Rosete, "Utopia in the
-       solution of the Bucket Order Problem", Decision Support Systems, vol. 97,
+       solution of the bucket order problem", Decision Support Systems, vol. 97,
        pp. 69-80, 2017.
 
     .. [alfaro_learning_2021] J. C. Alfaro, J. A. Aledo and J. A. Gámez, "Learning
@@ -312,6 +312,7 @@ class DummyPartialLabelRanker(PartialLabelRankerMixin, _BaseDummyRanker):
     """
 
     _allow_ties = True
+    _unranked_effect = "they are tied in a last bucket."
 
     def __init__(
         self,
@@ -323,4 +324,4 @@ class DummyPartialLabelRanker(PartialLabelRankerMixin, _BaseDummyRanker):
         self.constant = constant
 
     def _consensus(self, y, sample_weight):
-        return bucket_pivot.aggregate(y, sample_weight)
+        return bucket_pivot.aggregate_rankings(y, sample_weight)

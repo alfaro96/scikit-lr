@@ -8,7 +8,7 @@ from libc.float cimport DBL_EPSILON
 from libc.math cimport INFINITY, exp, isnan
 from scipy.optimize.cython_optimize cimport brentq
 
-from sklearn.utils._typedefs cimport float64_t, intp_t, uint8_t
+from sklearn.utils._typedefs cimport uint8_t
 
 from sklr._distributions._borda cimport borda_scores
 from sklr._distributions._extension cimport complete_ranking
@@ -59,7 +59,7 @@ cdef bint estimate_center(
     intp_t* n_iter,
     float64_t[:, ::1] completed,
     float64_t[::1] scores,
-    intp_t[:, ::1] work,
+    intp_t[:, ::1] index_work,
 ) noexcept nogil:
     """Estimate the center ranking of the Mallows model by the Borda count.
 
@@ -69,13 +69,14 @@ cdef bint estimate_center(
     Borda count, until it does not change, it comes back to an earlier center, or
     `max_iter` iterations are done. Returns whether the center converged, and sets
     ``n_iter[0]`` to the number of iterations, ``0`` for complete rankings.
-    `completed` has the shape of `y`, `scores` has ``n_labels`` elements and `work`
-    has shape ``(4, n_labels)``. The rows of `y`, `completed` and `work` may be
-    further apart in memory than their length, as in the slices of larger arrays.
+    `completed` has the shape of `y`, `scores` has ``n_labels`` elements and
+    `index_work` has shape ``(4, n_labels)``. The rows of `y`, `completed` and
+    `index_work` may be further apart in memory than their length, as in the slices
+    of larger arrays.
     """
     cdef intp_t n_samples = y.shape[0]
-    cdef intp_t[::1] previous = work[0], saved = work[1]
-    cdef intp_t[::1] ranked_at = work[2], gaps = work[3]
+    cdef intp_t[::1] previous = index_work[0], saved = index_work[1]
+    cdef intp_t[::1] ranked_at = index_work[2], gaps = index_work[3]
     cdef intp_t sample
     cdef intp_t power = 1, n_since_saved = 0
 
@@ -191,10 +192,10 @@ cdef float64_t solve_spread(float64_t mean_distance, intp_t n_labels) noexcept n
 @cython.cdivision(True)
 cdef float64_t estimate_spread(
     const float64_t[:, ::1] y,
-    const float64_t[::1] sample_weight,
     const intp_t[::1] center,
+    const float64_t[::1] sample_weight,
     float64_t[::1] completed,
-    intp_t[:, ::1] work,
+    intp_t[:, ::1] index_work,
 ) noexcept nogil:
     """Estimate the spread of the Mallows model given its center.
 
@@ -204,14 +205,16 @@ cdef float64_t estimate_spread(
     estimate, whose expected distance to the center is the weighted mean of their
     Kendall distances to it: ``0`` if it is not below that of the uniform
     distribution, and infinite if it is zero. `completed` has ``n_labels``
-    elements and `work` has shape ``(2, n_labels)``. The rows of `y` and `work` may
-    be further apart in memory than their length, as in the slices of larger
-    arrays.
+    elements and `index_work` has shape ``(2, n_labels)``. The rows of `y` and
+    `index_work` may be further apart in memory than their length, as in the slices
+    of larger arrays.
     """
     cdef intp_t sample
     cdef float64_t distance = 0, total_weight = 0
     for sample in range(y.shape[0]):
-        complete_ranking(y[sample], center, completed, work[0], work[1])
+        complete_ranking(
+            y[sample], center, completed, index_work[0], index_work[1]
+        )
         distance += sample_weight[sample] * _kendall_distance(completed, center)
         total_weight += sample_weight[sample]
     return solve_spread(distance / total_weight, y.shape[1])
@@ -222,8 +225,8 @@ cdef float64_t estimate_spread(
 @cython.cdivision(True)
 cdef float64_t estimate_complete_spread(
     const float64_t[:, ::1] y,
-    const float64_t[::1] sample_weight,
     const intp_t[::1] center,
+    const float64_t[::1] sample_weight,
 ) noexcept nogil:
     """Estimate the spread of the Mallows model of complete rankings given its center.
 
@@ -273,7 +276,9 @@ def estimate_center_batch(
         (n_threads, n_samples, n_labels), dtype=np.float64
     )
     cdef float64_t[:, ::1] scores = np.empty((n_threads, n_labels), dtype=np.float64)
-    cdef intp_t[:, :, ::1] work = np.empty((n_threads, 4, n_labels), dtype=np.intp)
+    cdef intp_t[:, :, ::1] index_work = np.empty(
+        (n_threads, 4, n_labels), dtype=np.intp
+    )
 
     for group in prange(n_groups, nogil=True, schedule="static", num_threads=n_threads):
         thread = threadid()
@@ -285,7 +290,7 @@ def estimate_center_batch(
             &n_iter_view[group],
             completed[thread],
             scores[thread],
-            work[thread],
+            index_work[thread],
         )
     return center, n_iter, converged.astype(bool)
 
@@ -294,8 +299,8 @@ def estimate_center_batch(
 @cython.wraparound(False)
 def estimate_spread_batch(
     const float64_t[:, :, ::1] y,
-    const float64_t[:, ::1] sample_weight,
     const intp_t[:, ::1] center,
+    const float64_t[:, ::1] sample_weight,
     int n_threads,
 ):
     """Estimate the spread of the Mallows model of each group given its center.
@@ -310,15 +315,17 @@ def estimate_spread_batch(
     spread = np.empty(n_groups, dtype=np.float64)
     cdef float64_t[::1] spread_view = spread
     cdef float64_t[:, ::1] completed = np.empty((n_threads, n_labels), dtype=np.float64)
-    cdef intp_t[:, :, ::1] work = np.empty((n_threads, 2, n_labels), dtype=np.intp)
+    cdef intp_t[:, :, ::1] index_work = np.empty(
+        (n_threads, 2, n_labels), dtype=np.intp
+    )
 
     for group in prange(n_groups, nogil=True, schedule="static", num_threads=n_threads):
         thread = threadid()
         spread_view[group] = estimate_spread(
             y[group],
-            sample_weight[group],
             center[group],
+            sample_weight[group],
             completed[thread],
-            work[thread],
+            index_work[thread],
         )
     return spread

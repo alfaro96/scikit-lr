@@ -15,7 +15,7 @@ from sklr._distributions.mallows import (
     estimate_spread_batch,
 )
 from sklr._distributions.tests import _oracles
-from sklr._distributions.tests._oracles import extensions, random_rankings
+from sklr.utils._testing import random_rankings
 
 
 def _estimate_center_outputs(y, sample_weight, *, max_iter=100):
@@ -83,7 +83,7 @@ def test_estimate_center_initial(n_labels):
     sample_weight = rng.rand(len(y))
     scores = [Fraction(0)] * n_labels
     for row, weight in zip(y, sample_weight):
-        candidates = list(extensions(row))
+        candidates = list(_oracles.extensions(row))
         for z in candidates:
             for label in range(n_labels):
                 scores[label] += (
@@ -95,7 +95,7 @@ def test_estimate_center_initial(n_labels):
 
 @pytest.mark.parametrize("n_labels", [3, 5, 8])
 @pytest.mark.parametrize("missing", [0, 0.3, 0.7])
-def test_estimate_center_algorithm(n_labels, missing):
+def test_estimate_center_oracle(n_labels, missing):
     """Check the center against a naive Algorithm 1 of [cheng_decision_2009]."""
     rng = np.random.RandomState(0)
     for _ in range(20):
@@ -160,7 +160,7 @@ def test_estimate_center_single_ranking():
     """Check that the center of a single ranking is one of its extensions."""
     y = np.array([[np.nan, 2, np.nan, 1, np.nan]])
     center = estimate_center(y)
-    assert any(np.array_equal(center, z) for z in extensions(y[0]))
+    assert any(np.array_equal(center, z) for z in _oracles.extensions(y[0]))
     assert_array_equal(estimate_center([[3, 1, 2]]), [3, 1, 2])
 
 

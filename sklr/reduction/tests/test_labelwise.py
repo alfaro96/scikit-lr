@@ -1,35 +1,33 @@
 import itertools
 import math
-import warnings
+import re
 
 import numpy as np
 import pytest
 from numpy.testing import assert_allclose, assert_array_equal
 from scipy.optimize import minimize
 from scipy.special import expit
+from scipy.stats import rankdata
 from sklearn.base import BaseEstimator, ClassifierMixin
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.dummy import DummyClassifier
+from sklearn.exceptions import FitFailedWarning
 from sklearn.linear_model import LogisticRegression
 from sklearn.neighbors import KNeighborsClassifier
+from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
 
-from sklr._distributions.tests._oracles import random_rankings
+from sklr.dummy import DummyLabelRanker
 from sklr.reduction import LabelwiseLabelRanker
 from sklr.reduction._labelwise import _assign, _observation_likelihood
 from sklr.reduction._ordinal import OrdinalLogisticRegression
-from sklr.utils._estimator_checks import parametrize_with_checks
+from sklr.utils._estimator_checks import (
+    _expected_failed_checks,
+    parametrize_with_checks,
+)
+from sklr.utils._testing import random_ranking_problem, random_rankings
 
 LOSSES = ["absolute_error", "squared_error"]
-
-
-def _expected_failed_checks(estimator):
-    # The checks of sample weights build a target of classes 1 and 2 by hand,
-    # without adapting it to the tags of the estimator, so it is not a valid
-    # ranking
-    return {
-        "check_sample_weights_pandas_series": "Builds a target that is not a ranking",
-        "check_sample_weights_not_an_array": "Builds a target that is not a ranking",
-    }
 
 
 @parametrize_with_checks(
@@ -44,22 +42,9 @@ def test_estimators(estimator, check):
     check(estimator)
 
 
-def _random_problem(n_samples, n_labels, *, missing, random_state):
-    """Draw rankings that depend on two features, possibly incomplete."""
-    rng = np.random.RandomState(random_state)
-    X = rng.normal(size=(n_samples, 2))
-    scores = X @ rng.normal(size=(2, n_labels)) + rng.normal(size=(n_samples, n_labels))
-    y = np.argsort(np.argsort(-scores, axis=1), axis=1) + 1.0
-    y[rng.rand(n_samples, n_labels) < missing] = np.nan
-    for row in y:
-        is_ranked = ~np.isnan(row)
-        row[is_ranked] = np.argsort(np.argsort(row[is_ranked])) + 1
-    return X, y
-
-
 @pytest.mark.parametrize("n_labels", [2, 3, 4, 5])
 def test_observation_likelihood(n_labels):
-    """Equation (16) matches the removal of every subset of labels."""
+    """Check that equation (16) matches the removal of every subset of labels."""
     for n_ranked in range(1, n_labels + 1):
         counts = np.zeros((n_labels, n_labels))
         n_subsets = 0
@@ -73,12 +58,14 @@ def test_observation_likelihood(n_labels):
         likelihood = np.asarray(
             _observation_likelihood(positions, np.full(n_labels, n_ranked), n_labels)
         )
-        assert_allclose(likelihood, expected, atol=1e-12)
+        # The binomial coefficients are exact, and so are their ratios up to the
+        # rounding of the division
+        assert_allclose(likelihood, expected, rtol=0, atol=1e-12)
         # A label is kept with probability n_ranked / n_labels
-        assert_allclose(likelihood.sum(axis=0), n_ranked / n_labels)
+        assert_allclose(likelihood.sum(axis=0), n_ranked / n_labels, rtol=1e-12)
 
 
-def _brute_force_assignment(costs):
+def _naive_assign(costs):
     """Find the smallest positions, in order of label, of minimum total cost."""
     n_labels = len(costs)
     best_total, best = np.inf, tuple(range(n_labels))
@@ -94,24 +81,24 @@ def _brute_force_assignment(costs):
 @pytest.mark.parametrize("n_labels", [2, 3, 4, 5, 6])
 @pytest.mark.parametrize("seed", range(20))
 def test_assign(n_labels, seed):
-    """The assignment matches the brute force, including the ties."""
+    """Check the assignment against the brute force, including the ties."""
     rng = np.random.RandomState(seed)
     # Few distinct costs, so that there are many assignments of minimum cost
     costs = rng.randint(3, size=(n_labels, n_labels)) / 3
-    assert_array_equal(_assign(costs), _brute_force_assignment(costs))
+    assert_array_equal(_assign(costs), _naive_assign(costs))
 
 
 def test_assign_ties():
-    """Labels with the same costs are ranked by their index."""
+    """Check that labels with the same costs are ranked by their index."""
     assert_array_equal(_assign(np.zeros((4, 4))), [1, 2, 3, 4])
     costs = np.tile([0.4, 0.1, 0.4, 0.9], (4, 1)).T
     assert_array_equal(_assign(costs), [1, 2, 3, 4])
 
 
 @pytest.mark.parametrize("loss", LOSSES)
-def test_predict_minimizes_expected_loss(loss):
-    """The predicted ranking minimizes the expected loss over all the rankings."""
-    X, y = _random_problem(30, 4, missing=0.0, random_state=0)
+def test_predict_oracle(loss):
+    """Check that the predicted ranking minimizes the expected loss by brute force."""
+    X, y = random_ranking_problem(30, 4, random_state=0)
     ranker = LabelwiseLabelRanker(loss=loss).fit(X, y)
     proba = ranker._predict_position_proba(X)
     positions = np.arange(1, 5)
@@ -119,13 +106,13 @@ def test_predict_minimizes_expected_loss(loss):
     loss_matrix = np.abs(positions[:, np.newaxis] - positions) ** power
     for sample_proba, ranking in zip(proba, ranker.predict(X)):
         costs = sample_proba @ loss_matrix
-        assert_array_equal(ranking, _brute_force_assignment(costs))
+        assert_array_equal(ranking, _naive_assign(costs))
 
 
 def test_predict_squared_error_ties():
-    """With the squared error, labels of the same expected position keep their order."""
+    """Check that, with the squared error, equal expected positions keep the order."""
     X = np.random.RandomState(0).normal(size=(30, 2))
-    y = random_rankings(30, 3, missing=0.0, random_state=0)
+    y = random_rankings(30, 3, random_state=0)
     # Every label is seen at every position, and the estimator gives the same
     # probability to each one
     ranker = LabelwiseLabelRanker(
@@ -135,15 +122,15 @@ def test_predict_squared_error_ties():
 
 
 def test_complete_rankings_fit_classes():
-    """With complete rankings, each estimator is fitted to the positions of a label."""
-    X, y = _random_problem(40, 4, missing=0.0, random_state=0)
+    """Check that each estimator of complete rankings is fitted to its positions."""
+    X, y = random_ranking_problem(40, 4, random_state=0)
     sample_weight = np.random.RandomState(1).uniform(0.5, 2.0, size=40)
     ranker = LabelwiseLabelRanker().fit(X, y, sample_weight)
     for label, estimator in enumerate(ranker.estimators_):
         expected = OrdinalLogisticRegression().fit(X, y[:, label], sample_weight)
         assert_array_equal(estimator.classes_, np.arange(1, 5))
-        assert_allclose(estimator.coef_, expected.coef_, rtol=1e-6)
-        assert_allclose(estimator.thresholds_, expected.thresholds_, rtol=1e-6)
+        assert_array_equal(estimator.coef_, expected.coef_)
+        assert_array_equal(estimator.thresholds_, expected.thresholds_)
 
 
 def _naive_log_likelihood(X, positions, n_ranked, n_labels, coef, thresholds):
@@ -167,15 +154,16 @@ def _naive_log_likelihood(X, positions, n_ranked, n_labels, coef, thresholds):
 
 
 def test_incomplete_rankings_maximize_likelihood():
-    """Each model reaches the optimum of equation (17) found by a naive optimizer."""
+    """Check that each model reaches the optimum of equation (17) of a naive solver."""
     n_labels = 4
-    X, y = _random_problem(60, n_labels, missing=0.4, random_state=0)
+    X, y = random_ranking_problem(60, n_labels, missing=0.4, random_state=0)
     n_ranked = np.sum(~np.isnan(y), axis=1)
     ranker = LabelwiseLabelRanker(OrdinalLogisticRegression(tol=1e-10)).fit(X, y)
     sum_weight = np.sum(~np.isnan(y) & (n_ranked[:, np.newaxis] > 1), axis=0)
     for label, estimator in enumerate(ranker.estimators_):
 
         def objective(params, label=label):
+            """Compute the penalized mean negative log-likelihood of a label."""
             coef = params[:2]
             thresholds = params[2] + np.concatenate(
                 ([0], np.cumsum(np.exp(params[3:])))
@@ -198,12 +186,14 @@ def test_incomplete_rankings_maximize_likelihood():
                 np.log(np.diff(estimator.thresholds_)),
             )
         )
+        # The naive solver stops at a tolerance on the objective, so the model
+        # may be better than it, but not worse beyond the rounding of the sums
         assert objective(params) <= naive.fun + 1e-9
 
 
 def test_uninformative_rankings_are_ignored():
-    """Rankings that leave a label unranked, or rank it alone, do not change it."""
-    X, y = _random_problem(40, 4, missing=0.3, random_state=0)
+    """Check that rankings that leave a label unranked, or alone, do not change it."""
+    X, y = random_ranking_problem(40, 4, missing=0.3, random_state=0)
     ranker = LabelwiseLabelRanker().fit(X, y)
     rng = np.random.RandomState(1)
     X_extra = rng.normal(size=(6, 2))
@@ -213,31 +203,61 @@ def test_uninformative_rankings_are_ignored():
         np.vstack((X, X_extra)), np.vstack((y, y_extra))
     )
     for estimator, expected in zip(extended.estimators_, ranker.estimators_):
-        assert_allclose(estimator.coef_, expected.coef_)
-        assert_allclose(estimator.thresholds_, expected.thresholds_)
+        assert_array_equal(estimator.coef_, expected.coef_)
+        assert_array_equal(estimator.thresholds_, expected.thresholds_)
 
 
-def test_label_without_information():
-    """A label never ranked with another one gets equally likely positions."""
-    X, y = _random_problem(30, 3, missing=0.0, random_state=0)
+def test_label_never_ranked():
+    """Check that a label never ranked with another one gets uniform positions."""
+    X, y = random_ranking_problem(30, 3, random_state=0)
     y = np.column_stack((y, np.full(30, np.nan)))
-    with pytest.warns(UserWarning, match=r"the labels \[3\]"):
+    warn_msg = (
+        "No training ranking of positive weight ranks the labels [3] together with "
+        "another label, so their positions are predicted as equally likely."
+    )
+    with pytest.warns(UserWarning, match=re.escape(warn_msg)):
         ranker = LabelwiseLabelRanker().fit(X, y)
     assert ranker.estimators_[3] is None
-    assert_allclose(ranker._predict_position_proba(X)[:, 3], 0.25)
+    assert_array_equal(ranker._predict_position_proba(X)[:, 3], 0.25)
     rankings = ranker.predict(X)
     assert_array_equal(np.sort(rankings, axis=1), np.tile(np.arange(1, 5), (30, 1)))
 
 
 def test_estimator_with_missing_positions():
-    """The probabilities of another estimator are put at the positions it has seen."""
-    X, y = _random_problem(30, 3, missing=0.0, random_state=0)
+    """Check that the positions that an estimator has not seen get no probability."""
+    X, y = random_ranking_problem(30, 3, random_state=0)
     # The first label is never last
     y[y[:, 0] == 3] = [2, 1, 3]
     ranker = LabelwiseLabelRanker(LogisticRegression()).fit(X, y)
     proba = ranker._predict_position_proba(X)
-    assert_allclose(proba[:, 0, 2], 0.0)
-    assert_allclose(proba.sum(axis=2), 1.0)
+    assert_array_equal(proba[:, 0, 2], 0.0)
+    # The probabilities of each label come from predict_proba, which normalizes
+    # them up to rounding errors
+    assert_allclose(proba.sum(axis=2), 1.0, rtol=1e-12)
+
+
+def test_label_at_one_position():
+    """Check that a label always at the same position predicts it with certainty.
+
+    An estimator without ``fit_likelihood`` is not fitted to a single position,
+    which a :class:`~sklearn.dummy.DummyClassifier` predicts instead.
+    """
+    X, y = random_ranking_problem(30, 3, random_state=0)
+    # The last label is last in every ranking but the first one, which has no
+    # weight
+    y[:, :2] = rankdata(y[:, :2], axis=1)
+    y[:, 2] = 3.0
+    y[0] = [1, 3, 2]
+    sample_weight = np.ones(30)
+    sample_weight[0] = 0.0
+    ranker = LabelwiseLabelRanker(LogisticRegression()).fit(X, y, sample_weight)
+    assert isinstance(ranker.estimators_[0], LogisticRegression)
+    estimator = ranker.estimators_[2]
+    assert isinstance(estimator, DummyClassifier)
+    assert estimator.strategy == "prior"
+    assert_array_equal(estimator.classes_, [3])
+    assert_array_equal(ranker._predict_position_proba(X)[:, 2], [[0, 0, 1]] * 30)
+    assert_array_equal(ranker.predict(X)[:, 2], 3)
 
 
 class _LikelihoodSpy(ClassifierMixin, BaseEstimator):
@@ -255,10 +275,10 @@ class _LikelihoodSpy(ClassifierMixin, BaseEstimator):
         return np.full((len(X), len(self.classes_)), 1 / len(self.classes_))
 
 
-def test_estimator_with_fit_likelihood():
-    """An estimator with fit_likelihood gets the likelihood of equation (16)."""
+def test_label_training_data():
+    """Check that an estimator with fit_likelihood gets the likelihood of eq. (16)."""
     n_labels = 4
-    X, y = _random_problem(30, n_labels, missing=0.4, random_state=0)
+    X, y = random_ranking_problem(30, n_labels, missing=0.4, random_state=0)
     sample_weight = np.random.RandomState(1).uniform(0.0, 2.0, size=30)
     sample_weight[:3] = 0.0
     ranker = LabelwiseLabelRanker(_LikelihoodSpy()).fit(X, y, sample_weight)
@@ -281,35 +301,47 @@ def test_estimator_with_fit_likelihood():
             for i in rows
         ]
         assert_array_equal(estimator.classes_, np.arange(1, n_labels + 1))
-        assert_allclose(estimator.X_, X[rows])
-        assert_allclose(estimator.likelihood_, expected)
-        assert_allclose(estimator.sample_weight_, sample_weight[rows])
+        assert_array_equal(estimator.X_, X[rows])
+        # The ratios of binomial coefficients are computed in another order
+        assert_allclose(estimator.likelihood_, expected, rtol=1e-12)
+        assert_array_equal(estimator.sample_weight_, sample_weight[rows])
 
 
 def test_estimator_without_incomplete_rankings():
-    X, y = _random_problem(20, 3, missing=0.3, random_state=0)
-    with pytest.raises(ValueError, match="has no fit_likelihood method"):
+    """Check that incomplete rankings require an estimator with fit_likelihood."""
+    X, y = random_ranking_problem(20, 3, missing=0.3, random_state=0)
+    err_msg = (
+        "Expected complete rankings in y, because the estimator LogisticRegression() "
+        "has no fit_likelihood method to learn from incomplete rankings, got y["
+    )
+    with pytest.raises(ValueError, match=re.escape(err_msg)):
         LabelwiseLabelRanker(LogisticRegression()).fit(X, y)
 
 
 def test_rankings_with_ties():
-    X, y = _random_problem(20, 3, missing=0.0, random_state=0)
+    """Check that rankings with ties are rejected."""
+    X, y = random_ranking_problem(20, 3, random_state=0)
     y[0] = [1, 1, 2]
-    with pytest.raises(ValueError, match="Expected rankings without ties in y"):
+    err_msg = "Expected rankings without ties in y, got y[0] = [1. 1. 2.]."
+    with pytest.raises(ValueError, match=re.escape(err_msg)):
         LabelwiseLabelRanker().fit(X, y)
 
 
 def test_estimator_without_sample_weight():
-    X, y = _random_problem(20, 3, missing=0.0, random_state=0)
-    with pytest.raises(ValueError, match="does not support sample weights"):
-        LabelwiseLabelRanker(KNeighborsClassifier()).fit(X, y, np.ones(20))
+    """Check that sample weights require an estimator that supports them."""
+    X, y = random_ranking_problem(20, 3, random_state=0)
+    estimator = KNeighborsClassifier()
+    err_msg = f"The estimator {estimator!r} does not support sample weights."
+    with pytest.raises(ValueError, match=re.escape(err_msg)):
+        LabelwiseLabelRanker(estimator).fit(X, y, np.ones(20))
     # Without sample weights, it is fitted
-    LabelwiseLabelRanker(KNeighborsClassifier()).fit(X, y)
+    LabelwiseLabelRanker(estimator).fit(X, y)
 
 
 @pytest.mark.parametrize("missing", [0.0, 0.3])
 def test_integer_sample_weight_repeats_samples(missing):
-    X, y = _random_problem(30, 4, missing=missing, random_state=0)
+    """Check that an integer sample weight is the same as repeating the sample."""
+    X, y = random_ranking_problem(30, 4, missing=missing, random_state=0)
     sample_weight = np.random.RandomState(1).randint(0, 3, size=30)
     estimator = OrdinalLogisticRegression(tol=1e-10)
     weighted = LabelwiseLabelRanker(estimator).fit(X, y, sample_weight)
@@ -323,29 +355,144 @@ def test_integer_sample_weight_repeats_samples(missing):
     assert_allclose(
         weighted._predict_position_proba(X),
         repeated._predict_position_proba(X),
+        rtol=0,
         atol=1e-6,
     )
 
 
 @pytest.mark.parametrize("loss", LOSSES)
-def test_n_jobs_and_dtype(loss):
-    """The predictions are the same with several jobs and with float32 data."""
-    X, y = _random_problem(40, 4, missing=0.3, random_state=0)
+@pytest.mark.parametrize("n_jobs", [2, -1])
+def test_n_jobs(loss, n_jobs):
+    """Check that the number of jobs does not change the predictions."""
+    X, y = random_ranking_problem(40, 4, missing=0.3, random_state=0)
     expected = LabelwiseLabelRanker(loss=loss).fit(X, y).predict(X)
-    parallel = LabelwiseLabelRanker(loss=loss, n_jobs=2).fit(X, y)
+    parallel = LabelwiseLabelRanker(loss=loss, n_jobs=n_jobs).fit(X, y)
     assert_array_equal(parallel.predict(X), expected)
+
+
+@pytest.mark.parametrize("loss", LOSSES)
+def test_dtypes(loss):
+    """Check that float32 data gives the same predictions as float64 data."""
+    X, y = random_ranking_problem(40, 4, missing=0.3, random_state=0)
+    expected = LabelwiseLabelRanker(loss=loss).fit(X, y).predict(X)
     X32 = X.astype(np.float32)
     assert_array_equal(
         LabelwiseLabelRanker(loss=loss).fit(X32, y).predict(X32), expected
     )
 
 
-@pytest.mark.parametrize("n_labels", [2, 5])
+def test_random_state():
+    """Check that each label gets its own seed, so that the results are reproducible.
+
+    The seeds replace that of the estimator, which is left unchanged, and do not
+    depend on the number of jobs.
+    """
+    X, y = random_ranking_problem(60, 4, random_state=0)
+    estimator = DecisionTreeClassifier(max_features=1, random_state=42)
+    first = LabelwiseLabelRanker(estimator, random_state=0).fit(X, y)
+    seeds = [estimator.random_state for estimator in first.estimators_]
+    assert all(isinstance(seed, int) for seed in seeds)
+    assert len(set(seeds)) == len(seeds)
+    second = LabelwiseLabelRanker(estimator, n_jobs=2, random_state=0).fit(X, y)
+    assert seeds == [estimator.random_state for estimator in second.estimators_]
+    assert_array_equal(
+        first._predict_position_proba(X), second._predict_position_proba(X)
+    )
+    assert_array_equal(first.predict(X), second.predict(X))
+    other = LabelwiseLabelRanker(estimator, random_state=1).fit(X, y)
+    assert seeds != [estimator.random_state for estimator in other.estimators_]
+    assert estimator.random_state == 42
+
+
+@pytest.mark.parametrize("loss", LOSSES)
+def test_predict_invariances(loss):
+    """Check that the order of the samples and of the labels does not matter.
+
+    The ties of the expected positions or of the costs would be broken in the order
+    of the labels, but these random samples leave none.
+    """
+    X, y = random_ranking_problem(60, 4, missing=0.3, random_state=0)
+    X_test = np.random.RandomState(1).normal(size=(30, 2))
+    y_pred = LabelwiseLabelRanker(loss=loss).fit(X, y).predict(X_test)
+
+    rng = np.random.RandomState(2)
+    samples = rng.permutation(len(X))
+    ranker = LabelwiseLabelRanker(loss=loss).fit(X[samples], y[samples])
+    assert_array_equal(ranker.predict(X_test), y_pred)
+    labels = rng.permutation(y.shape[1])
+    ranker = LabelwiseLabelRanker(loss=loss).fit(X, y[:, labels])
+    assert_array_equal(ranker.predict(X_test), y_pred[:, labels])
+
+
+@pytest.mark.parametrize("n_labels", [3, 5])
 def test_learns_rankings(n_labels):
-    """The rankings of a linear model of the features are learned well."""
-    X, y = _random_problem(300, n_labels, missing=0.0, random_state=0)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        ranker = LabelwiseLabelRanker().fit(X[:200], y[:200])
-    baseline = LabelwiseLabelRanker(DummyClassifier()).fit(X[:200], y[:200])
-    assert ranker.score(X[200:], y[200:]) > baseline.score(X[200:], y[200:]) + 0.2
+    """Check that the rankings of a linear model of the features are learned."""
+    X, y = random_ranking_problem(400, n_labels, random_state=0)
+    ranker = LabelwiseLabelRanker().fit(X[:300], y[:300])
+    dummy = DummyLabelRanker().fit(X[:300], y[:300])
+    # The ranker scores at least 0.4 more than the consensus of these rankings,
+    # so a margin of 0.2 checks that it learns from the features
+    assert ranker.score(X[300:], y[300:]) > dummy.score(X[300:], y[300:]) + 0.2
+
+
+def _labels_with_few_samples():
+    """Build complete rankings whose second label takes each position four times.
+
+    The first label takes the first two positions six times each, and the last
+    label the first two positions twice and the last one eight times. A calibrated
+    classifier with a five-fold stratified cross-validation cannot be fitted to
+    the second label, whose positions all have fewer than five samples, and is
+    fitted to the others.
+    """
+    y = np.array(
+        [[1, 2, 3]] * 4 + [[1, 3, 2]] * 2 + [[2, 1, 3]] * 4 + [[2, 3, 1]] * 2,
+        dtype=np.float64,
+    )
+    X = np.random.RandomState(0).rand(len(y), 2)
+    return X, y
+
+
+def test_error_fallback_raise():
+    """Check that, by default, the error of the estimator of a label is raised."""
+    X, y = _labels_with_few_samples()
+    ranker = LabelwiseLabelRanker(CalibratedClassifierCV(SVC()))
+    err_msg = "n_splits=5 cannot be greater than the number of members in each class."
+    with pytest.raises(ValueError, match=re.escape(err_msg)):
+        ranker.fit(X, y)
+
+
+# The last label has positions with fewer samples than the folds, for which the
+# stratified cross-validation warns before it fits the calibrated classifier
+@pytest.mark.filterwarnings("ignore:The least populated class in y:UserWarning")
+def test_error_fallback_prior():
+    """Check that the labels whose estimator fails predict the prior of each class."""
+    X, y = _labels_with_few_samples()
+    ranker = LabelwiseLabelRanker(CalibratedClassifierCV(SVC()), error_fallback="prior")
+    warn_msg = (
+        "The estimator failed to fit the labels [1], so they predict the relative "
+        "frequency of each class in their training data."
+    )
+    with pytest.warns(FitFailedWarning, match=re.escape(warn_msg)):
+        ranker.fit(X, y)
+    estimator = ranker.estimators_[1]
+    assert isinstance(estimator, DummyClassifier)
+    assert estimator.strategy == "prior"
+    assert_array_equal(estimator.class_prior_, [1 / 3, 1 / 3, 1 / 3])
+    # The labels that the estimator fits are the same as without the fallback
+    for label in [0, 2]:
+        expected = CalibratedClassifierCV(SVC()).fit(X, y[:, label].astype(np.intp))
+        assert_array_equal(
+            ranker.estimators_[label].predict_proba(X), expected.predict_proba(X)
+        )
+
+
+def test_error_fallback_all_fail():
+    """Check that the estimator has to fit some label, even with the fallback."""
+    # The middle label is always second, so its estimator is not tried, and the
+    # others take each of their two positions twice
+    X = np.random.RandomState(0).rand(4, 2)
+    y = [[1, 2, 3], [3, 2, 1], [1, 2, 3], [3, 2, 1]]
+    ranker = LabelwiseLabelRanker(CalibratedClassifierCV(SVC()), error_fallback="prior")
+    err_msg = "The estimator failed to fit all the 2 labels with more than one class."
+    with pytest.raises(ValueError, match=re.escape(err_msg)):
+        ranker.fit(X, y)

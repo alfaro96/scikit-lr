@@ -3,7 +3,7 @@
 cimport cython
 from libc.math cimport isnan
 
-from sklearn.utils._typedefs cimport float64_t, intp_t
+from sklearn.utils._typedefs cimport intp_t
 
 
 # The indices of the loops are within the bounds of the arrays, which the callers

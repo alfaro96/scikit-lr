@@ -1,28 +1,26 @@
-"""Multiclass decomposition label ranker."""
+"""Label ranker by reduction to multiclass classification."""
 
 import itertools
 import math
 from numbers import Integral
-from typing import Self
+from typing import Literal, Self
 
 import numpy as np
 from numpy.typing import ArrayLike
-from sklearn.base import BaseEstimator, MetaEstimatorMixin, clone
-from sklearn.dummy import DummyClassifier
+from sklearn.base import BaseEstimator, MetaEstimatorMixin
 from sklearn.tree import DecisionTreeClassifier
-from sklearn.utils import check_random_state
 from sklearn.utils.parallel import Parallel, delayed
-from sklearn.utils.validation import check_is_fitted, has_fit_parameter, validate_data
+from sklearn.utils.validation import check_is_fitted, validate_data
 
 from sklr.base import LabelRankerMixin
-from sklr.utils._ranking import _validate_data
-from sklr.utils._sklearn_compat import (
-    HasMethods,
-    Interval,
-    _check_sample_weight,
-    _fit_context,
-    _set_random_states,
+from sklr.reduction._base import (
+    _check_estimator_sample_weight,
+    _check_fit_failures,
+    _clone_estimators,
+    _fit_classifier,
 )
+from sklr.utils._ranking import _validate_data
+from sklr.utils._sklearn_compat import HasMethods, Interval, StrOptions, _fit_context
 
 # The prediction compares the predictions of the subsets with the restrictions of
 # every ranking of the labels, and the table of these restrictions for 9 labels
@@ -50,19 +48,25 @@ def _restriction_codes(y):
     return codes
 
 
-def _fit_subset(estimator, X, y, sample_weight):
+def _fit_subset(estimator, X, y, sample_weight, *, error_fallback):
     """Fit the estimator of a subset of labels to the codes of their rankings.
 
-    It returns a :class:`~sklearn.dummy.DummyClassifier` if all the samples of
-    positive weight rank the labels in the same way, because many classifiers
-    cannot be fitted to a single class.
+    Only the samples of positive weight are used, and it returns what
+    :func:`~sklr.reduction._base._fit_classifier` returns.
     """
     is_used = slice(None) if sample_weight is None else sample_weight > 0
-    codes = _restriction_codes(y[is_used])
-    if np.all(codes == codes[0]):
-        estimator = DummyClassifier(strategy="prior")
-    kwargs = {} if sample_weight is None else {"sample_weight": sample_weight[is_used]}
-    return estimator.fit(X[is_used], codes, **kwargs)
+    return _fit_classifier(
+        estimator,
+        X[is_used],
+        _restriction_codes(y[is_used]),
+        None if sample_weight is None else sample_weight[is_used],
+        error_fallback=error_fallback,
+    )
+
+
+def _predict_codes(estimator, X, out):
+    """Write the predicted code of the ranking of a subset of each sample to `out`."""
+    out[:] = estimator.predict(X)
 
 
 def _candidate_codes(subsets, n_labels):
@@ -127,25 +131,36 @@ class MulticlassLabelRanker(MetaEstimatorMixin, LabelRankerMixin, BaseEstimator)
         labels. With two labels, each subset is a pair of labels, and with all of
         them, a single classifier predicts the ranking.
 
+    error_fallback : {"raise", "prior"}, default="raise"
+        What to do if the estimator of a subset of labels raises an error when it
+        is fitted, for example because there are too few samples of a class for its
+        internal cross-validation. ``"raise"`` raises the error, and ``"prior"``
+        warns with a :class:`~sklearn.exceptions.FitFailedWarning` and fits a
+        :class:`~sklearn.dummy.DummyClassifier` that predicts the relative
+        frequency of each ranking of the subset in its training rankings instead.
+        If the estimator fails on all the subsets that it is fitted to, :meth:`fit`
+        raises a :class:`ValueError` anyway.
+
     n_jobs : int, default=None
         Number of jobs to run in parallel to fit the estimators of the subsets of
-        labels. ``None`` means 1 unless in a ``joblib.parallel_backend`` context.
-        ``-1`` means using all processors. See :term:`Glossary <n_jobs>` for more
-        details.
+        labels and to predict with them. ``None`` means 1 unless in a
+        ``joblib.parallel_backend`` context. ``-1`` means using all processors. See
+        :term:`Glossary <n_jobs>` for more details.
 
     random_state : int, RandomState instance or None, default=None
-        Controls the random seed given to the estimator of each subset of labels,
-        which replaces the ``random_state`` parameters of `estimator`, if it has
-        any. Pass an int for reproducible output across multiple function calls.
-        See :term:`Glossary <random_state>`.
+        Controls the randomness of the estimator of each subset of labels, whose
+        ``random_state`` parameters, if any, are set to a seed drawn from it. Pass
+        an int for reproducible output across multiple function calls. See
+        :term:`Glossary <random_state>`.
 
     Attributes
     ----------
     estimators_ : list of estimator objects
-        Estimator fitted to each subset of labels, in the order of `subsets_`,
-        with its own random seed if it has a ``random_state`` parameter. A subset
-        that all the training rankings of positive weight rank in the same way has
-        a :class:`~sklearn.dummy.DummyClassifier` that predicts that ranking.
+        Estimator fitted to each subset of labels, in the order of `subsets_`. A
+        subset that all the training rankings of positive weight rank in the same
+        way, or whose estimator failed to fit if `error_fallback` is ``"prior"``,
+        has a :class:`~sklearn.dummy.DummyClassifier` that predicts the relative
+        frequency of each ranking.
 
     subsets_ : ndarray of shape (n_subsets, `subset_size`)
         Indices of the labels of each subset, in increasing order, with the subsets
@@ -160,10 +175,12 @@ class MulticlassLabelRanker(MetaEstimatorMixin, LabelRankerMixin, BaseEstimator)
 
     See Also
     --------
+    sklr.neighbors.KNeighborsLabelRanker : Label ranker based on the k-nearest
+        neighbors.
     LabelwiseLabelRanker : Label ranker that learns the position of each label
         separately.
-    PairwiseLabelRanker : Label ranker that learns the preference between each
-        pair of labels.
+    PairwiseLabelRanker : Label ranker that learns the preference between each pair
+        of labels.
     sklr.tree.DecisionTreeLabelRanker : A decision tree label ranker.
 
     Notes
@@ -177,7 +194,7 @@ class MulticlassLabelRanker(MetaEstimatorMixin, LabelRankerMixin, BaseEstimator)
 
     .. math::
 
-        \\hat\\pi = \\arg\\min_{\\pi \\in \\Omega} \\sum_{L \\in \\mathcal{Y}_k}
+        \\hat{\\pi} = \\arg\\min_{\\pi \\in \\Omega} \\sum_{L \\in \\mathcal{Y}_k}
         \\ell_{01}\\left(\\pi^{(L)}, f_L(\\boldsymbol{x})\\right),
 
     where :math:`\\Omega` is the set of the rankings of the labels and
@@ -215,6 +232,7 @@ class MulticlassLabelRanker(MetaEstimatorMixin, LabelRankerMixin, BaseEstimator)
     _parameter_constraints: dict = {
         "estimator": [HasMethods(["fit", "predict"]), None],
         "subset_size": [Interval(Integral, 2, None, closed="left")],
+        "error_fallback": [StrOptions({"raise", "prior"})],
         "n_jobs": [Integral, None],
         "random_state": ["random_state"],
     }
@@ -224,11 +242,13 @@ class MulticlassLabelRanker(MetaEstimatorMixin, LabelRankerMixin, BaseEstimator)
         estimator: object | None = None,
         *,
         subset_size: int = 3,
+        error_fallback: Literal["raise", "prior"] = "raise",
         n_jobs: int | None = None,
         random_state: int | np.random.RandomState | None = None,
     ) -> None:
         self.estimator = estimator
         self.subset_size = subset_size
+        self.error_fallback = error_fallback
         self.n_jobs = n_jobs
         self.random_state = random_state
 
@@ -251,8 +271,8 @@ class MulticlassLabelRanker(MetaEstimatorMixin, LabelRankerMixin, BaseEstimator)
             complete and without ties, of at most 9 labels.
 
         sample_weight : array-like of shape (n_samples,), default=None
-            Sample weights, non-negative. ``None`` means that all the samples weigh
-            the same.
+            Sample weights, non-negative and not all zero. If ``None``, then samples
+            are equally weighted.
 
         Returns
         -------
@@ -263,43 +283,39 @@ class MulticlassLabelRanker(MetaEstimatorMixin, LabelRankerMixin, BaseEstimator)
         n_labels = y.shape[1]
         if n_labels > MAX_LABELS:
             raise ValueError(
-                f"MulticlassLabelRanker accepts at most {MAX_LABELS} labels, because "
-                "its prediction compares all the rankings of the labels, but got "
-                f"{n_labels} labels."
+                f"Expected at most {MAX_LABELS} labels in y, because the prediction "
+                f"compares all the rankings of the labels, got {n_labels} labels."
             )
         if self.subset_size > n_labels:
             raise ValueError(
-                f"subset_size={self.subset_size} must be at most the number of "
-                f"labels, {n_labels}."
+                f"Expected subset_size to be at most the number of labels, "
+                f"{n_labels}, got subset_size={self.subset_size}."
             )
         estimator = self.estimator
         if estimator is None:
             estimator = DecisionTreeClassifier()
-        if sample_weight is not None:
-            if not has_fit_parameter(estimator, "sample_weight"):
-                raise ValueError(
-                    f"The estimator {estimator!r} does not support sample weights."
-                )
-            sample_weight = _check_sample_weight(
-                sample_weight, X, dtype=np.float64, ensure_non_negative=True
-            )
+        sample_weight = _check_estimator_sample_weight(estimator, sample_weight, X)
         self.subsets_ = np.array(
             list(itertools.combinations(range(n_labels), self.subset_size)),
             dtype=np.intp,
         )
-        random_state = check_random_state(self.random_state)
-        estimators = []
-        for _ in self.subsets_:
-            estimators.append(clone(estimator))
-            _set_random_states(estimators[-1], random_state)
-        self.estimators_ = Parallel(n_jobs=self.n_jobs)(
-            delayed(_fit_subset)(subset_estimator, X, y[:, labels], sample_weight)
+        estimators = _clone_estimators(estimator, len(self.subsets_), self.random_state)
+        results = Parallel(n_jobs=self.n_jobs)(
+            delayed(_fit_subset)(
+                subset_estimator,
+                X,
+                y[:, labels],
+                sample_weight,
+                error_fallback=self.error_fallback,
+            )
             for subset_estimator, labels in zip(estimators, self.subsets_)
         )
+        subsets = [tuple(int(label) for label in labels) for labels in self.subsets_]
+        self.estimators_ = _check_fit_failures(results, subsets, "subsets of labels")
         return self
 
     def predict(self, X: ArrayLike) -> np.ndarray:
-        """Predict the rankings of the samples.
+        """Predict the rankings for the provided data.
 
         Parameters
         ----------
@@ -316,8 +332,16 @@ class MulticlassLabelRanker(MetaEstimatorMixin, LabelRankerMixin, BaseEstimator)
         X = validate_data(self, X, reset=False)
         # Each label is in some subset, and the subsets are in lexicographic order
         n_labels = int(self.subsets_[-1, -1]) + 1
-        predicted = np.column_stack(
-            [estimator.predict(X) for estimator in self.estimators_]
-        ).astype(np.intp)
         candidates, codes = _candidate_codes(self.subsets_, n_labels)
-        return _aggregate(predicted, candidates, codes)
+        return _aggregate(self._predict_subset_codes(X), candidates, codes)
+
+    def _predict_subset_codes(self, X):
+        """Predict the code of the ranking of each subset of labels of each sample."""
+        predicted = np.empty((X.shape[0], len(self.estimators_)), dtype=np.intp)
+        # As in the pairwise rankers, the estimators write their own columns of the
+        # shared array
+        Parallel(n_jobs=self.n_jobs, require="sharedmem")(
+            delayed(_predict_codes)(estimator, X, predicted[:, subset])
+            for subset, estimator in enumerate(self.estimators_)
+        )
+        return predicted

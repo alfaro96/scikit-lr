@@ -10,16 +10,16 @@ from sklr._distributions.plackett_luce import (
     estimate_parameters_batch,
 )
 from sklr._distributions.tests import _oracles
-from sklr._distributions.tests._oracles import ordered_labels, random_rankings
+from sklr.utils._testing import random_rankings
 
 
-def _estimate_parameters_outputs(y, sample_weight, *, tol=1e-6, max_iter=1000):
+def _estimate_parameters_outputs(y, sample_weight, *, max_iter=1000, tol=1e-6):
     """Estimate the parameters of one group and return all its outputs."""
     parameters, n_iter, converged = _plackett_luce.estimate_parameters_batch(
         np.ascontiguousarray(y, dtype=np.float64)[np.newaxis],
         np.ascontiguousarray(sample_weight, dtype=np.float64)[np.newaxis],
-        tol,
         max_iter,
+        tol,
         1,
     )
     return parameters[0], n_iter[0], converged[0]
@@ -34,7 +34,7 @@ def _has_maximum(y):
     n_labels = y.shape[1]
     beats = np.zeros((n_labels, n_labels))
     for row in y:
-        labels = ordered_labels(row)
+        labels = _oracles.ordered_labels(row)
         for i, label in enumerate(labels):
             beats[label, labels[i + 1 :]] = 1
     n_components, _ = connected_components(beats, connection="strong")
@@ -52,13 +52,14 @@ def _has_maximum(y):
 )
 def test_estimate_parameters_two_labels(y, sample_weight, expected):
     """Check the parameters of two labels against their closed form."""
+    # The parameters are a division of the wins by their total, rounded once
     assert_allclose(estimate_parameters(y, sample_weight), expected, rtol=1e-15)
 
 
 @pytest.mark.parametrize("n_labels", [3, 5, 8])
 @pytest.mark.parametrize("missing", [0, 0.3, 0.6])
 @pytest.mark.parametrize("max_iter", [1, 5, 1000])
-def test_estimate_parameters_algorithm(n_labels, missing, max_iter):
+def test_estimate_parameters_oracle(n_labels, missing, max_iter):
     """Check the parameters against a naive equation (30) of [hunter_mm_2004].
 
     Both add up the same terms in a different order, so the tolerance covers their
@@ -68,13 +69,13 @@ def test_estimate_parameters_algorithm(n_labels, missing, max_iter):
     for _ in range(10):
         y = random_rankings(10, n_labels, missing=missing, random_state=rng)
         sample_weight = rng.rand(len(y))
-        expected, expected_n_iter, expected_converged = _oracles.estimate_plackett_luce(
+        expected, expected_n_iter, expected_converged = _oracles.estimate_parameters(
             y, sample_weight, tol=1e-6, max_iter=max_iter
         )
         parameters, n_iter, converged = _estimate_parameters_outputs(
             y, sample_weight, max_iter=max_iter
         )
-        assert_allclose(parameters, expected, rtol=1e-10, atol=1e-300)
+        assert_allclose(parameters, expected, rtol=1e-10)
         assert n_iter == expected_n_iter
         assert converged == expected_converged
 
@@ -123,6 +124,8 @@ def test_estimate_parameters_sum():
     y = random_rankings(10, 7, missing=0.5, random_state=0)
     parameters = estimate_parameters(y)
     assert np.all(parameters >= 0)
+    # The parameters are divided by their sum, whose rounding errors, and those of
+    # summing them again, grow with the number of labels
     assert_allclose(parameters.sum(), 1, rtol=1e-14)
 
 
@@ -210,7 +213,9 @@ def test_estimate_parameters_extreme_weights(scale):
     """Check that very large or very small weights give the same parameters.
 
     Their sums would overflow or lose most of their digits, but the algorithm does
-    not change when all the weights are scaled.
+    not change when all the weights are scaled. The scaled weights are rounded,
+    and the very small ones are subnormal numbers with fewer digits, so the
+    tolerance covers the rounding that this adds to the iterations.
     """
     rng = np.random.RandomState(0)
     y = random_rankings(20, 6, missing=0.3, random_state=0)

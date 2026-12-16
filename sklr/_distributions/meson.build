@@ -3,6 +3,7 @@ py.install_sources(
     '__init__.py',
     '_convergence.py',
     'mallows.py',
+    'mode.py',
     'plackett_luce.py',
   ],
   subdir: 'sklr/_distributions',

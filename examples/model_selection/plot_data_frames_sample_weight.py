@@ -66,10 +66,10 @@ answers.head()
 #
 # With :ref:`metadata routing <sklearn:metadata_routing>` enabled, the ranker
 # requests the weights for ``fit`` and for ``score``, so the tree weighs each row by
-# its respondents and the score of each validation fold is the mean :math:`\tau_x`
+# its respondents and the score of each test fold is the mean :math:`\tau_x`
 # coefficient of its respondents. The search tunes the maximum depth of the tree.
 # Each fold holds whole rows, so the identical respondents of a row are never split
-# between the training and the validation samples.
+# between the training and the test samples.
 
 import matplotlib.pyplot as plt
 import sklearn

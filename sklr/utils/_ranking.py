@@ -1,5 +1,6 @@
 """Utilities to work with the rankings of the labels."""
 
+import warnings
 from typing import Literal
 
 import numpy as np
@@ -272,3 +273,22 @@ def _validate_data(
     y = check_ranking(y, allow_ties=allow_ties, allow_incomplete=allow_incomplete)
     check_consistent_length(X, y)
     return X, y
+
+
+def _warn_unranked_labels(y, sample_weight, effect):
+    """Warn about the labels that no ranking of positive weight ranks with another.
+
+    These labels say nothing about the preferences of the samples, so the message
+    ends with `effect`, what the ranker does with them.
+    """
+    is_informative = np.sum(~np.isnan(y), axis=1) > 1
+    if sample_weight is not None:
+        is_informative &= sample_weight > 0
+    is_ranked = np.any(~np.isnan(y[is_informative]), axis=0)
+    if not np.all(is_ranked):
+        warnings.warn(
+            "No training ranking of positive weight ranks the labels "
+            f"{np.flatnonzero(~is_ranked).tolist()} together with another label, "
+            f"so {effect}",
+            UserWarning,
+        )

@@ -47,6 +47,7 @@ def _public_objects():
     [pytest.param(path, checks, id=path) for path, checks in _public_objects()],
 )
 def test_docstring(path, ignored_checks):
+    """Check the docstring of each public object with numpydoc."""
     result = numpydoc_validation.validate(path)
     errors = [
         f"{code}: {message}"
