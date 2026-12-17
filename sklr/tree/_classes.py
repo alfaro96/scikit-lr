@@ -29,6 +29,8 @@ from sklr.utils._sklearn_compat import (
     StrOptions,
     _check_sample_weight,
     _fit_context,
+    _fit_tree,
+    _validate_tree_X_predict,
 )
 
 LABEL_RANKING_CRITERIA = {"mallows": MallowsCriterion}
@@ -91,9 +93,8 @@ class _BaseRankingTree(BaseDecisionTree):
             allow_ties=allow_ties,
             dtype=np.float32,
             accept_sparse="csc",
-            ensure_all_finite=False,
+            ensure_all_finite="allow-nan" if not issparse(X) else True,
         )
-        missing_values_in_feature_mask = self._compute_missing_values_in_feature_mask(X)
         if issparse(X):
             X.sort_indices()
             if X.indices.dtype != np.intc or X.indptr.dtype != np.intc:
@@ -110,18 +111,12 @@ class _BaseRankingTree(BaseDecisionTree):
             else "their positions are not learned from the training rankings.",
         )
 
-        # BaseDecisionTree._fit only takes the criterion from the attribute, and
-        # only knows the names of those of scikit-learn
+        # The trees of scikit-learn only take the criterion from the attribute, and
+        # only know the names of their own criteria
         criterion = self.criterion
         self.criterion = make_criterion(y)
         try:
-            self._fit(
-                X,
-                y,
-                sample_weight=sample_weight,
-                check_input=False,
-                missing_values_in_feature_mask=missing_values_in_feature_mask,
-            )
+            _fit_tree(self, X, y, sample_weight)
             return self.criterion
         finally:
             self.criterion = criterion
@@ -129,7 +124,7 @@ class _BaseRankingTree(BaseDecisionTree):
     def _predict_positions(self, X, check_input):
         """Predict the positions of the labels from the values of the leaves."""
         check_is_fitted(self)
-        X = self._validate_X_predict(X, check_input)
+        X = _validate_tree_X_predict(self, X, check_input)
         return self.tree_.predict(X)[:, :, 0].astype(np.intp)
 
 
