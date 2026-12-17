@@ -33,6 +33,7 @@ OPENML_DATASETS = {
         "wisconsin": 42869,
     },
     "partial-label-ranking": {
+        "algae": 45755,
         "authorship": 42835,
         "blocks": 42836,
         "breast": 42838,
@@ -41,6 +42,7 @@ OPENML_DATASETS = {
         "iris": 42871,
         "letter": 42853,
         "libras": 42855,
+        "movies": 48338,
         "pendigits": 42857,
         "satimage": 42858,
         "segment": 42860,

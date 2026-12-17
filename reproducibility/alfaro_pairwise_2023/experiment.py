@@ -12,10 +12,12 @@ from sklr.reduction import PairwisePartialLabelRanker
 PAPER = {
     "citation": "Alfaro et al. (2023)",
     "title": "Pairwise learning for the partial label ranking problem",
-    # The datasets of Table 3 (p. 4), the same as in [alfaro_learning_2021]
+    # The datasets of Table 3 (p. 4), the same as in [alfaro_learning_2021], and the
+    # real-world ones of Section 5.6 (pp. 7-8)
     "datasets": {
         "tag": "partial-label-ranking",
         "names": [
+            "algae",
             "authorship",
             "blocks",
             "breast",
@@ -24,6 +26,7 @@ PAPER = {
             "iris",
             "letter",
             "libras",
+            "movies",
             "pendigits",
             "satimage",
             "segment",
