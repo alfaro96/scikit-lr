@@ -8,7 +8,7 @@ description and the function that transforms the training rankings in it, which
 receives them and a random state, or ``None`` to train with them as they are. It
 also declares the names of its metrics in ``METRICS``, the first of which chooses
 the parameters in the inner cross-validation, and its cross-validation: the outer
-splitter, whose repetitions, if it has several, are run as separate jobs, and, if
+splitter, each fold of each of whose repetitions is run as a separate job, and, if
 some method has a search, the inner splitter that chooses its parameters in each
 outer training fold. Finally, it declares the name of each method in the paper, its
 estimator, its fixed parameters, those that depend on the training data, if any, as
@@ -25,7 +25,14 @@ from pathlib import Path
 from experiments.datasets import load_dataset
 from experiments.metrics import METRICS
 
-__all__ = ["METRICS", "PAPERS", "load_dataset", "make_ranker", "n_repetitions"]
+__all__ = [
+    "METRICS",
+    "PAPERS",
+    "load_dataset",
+    "make_ranker",
+    "n_folds",
+    "n_repetitions",
+]
 
 
 def load_paper(path):
@@ -45,6 +52,11 @@ PAPERS = {
 def n_repetitions(splitter):
     """Count the repetitions of a splitter, one if it does not repeat its splits."""
     return getattr(splitter, "n_repeats", 1)
+
+
+def n_folds(splitter):
+    """Count the folds of each repetition of a splitter."""
+    return splitter.get_n_splits() // n_repetitions(splitter)
 
 
 def make_ranker(paper, method, n_jobs):

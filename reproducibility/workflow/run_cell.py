@@ -1,6 +1,6 @@
-"""Run one repetition of the cross-validation of a method on a dataset and scenario.
+"""Run one fold of the cross-validation of a method on a dataset and scenario.
 
-In each fold of the outer cross-validation of the paper, the training rankings are
+In the fold of the outer cross-validation of the paper, the training rankings are
 transformed as the scenario says, the parameters of the method that depend on the
 training data are set from them, the others are chosen by its search with the
 inner cross-validation of the paper, if it has one, and the method is scored with
@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import scipy
 import sklearn
-from experiments import METRICS, PAPERS, load_dataset, make_ranker, n_repetitions
+from experiments import METRICS, PAPERS, load_dataset, make_ranker, n_folds
 from experiments.search import describe as describe_search
 from machine import describe
 from sklearn.base import clone
@@ -95,48 +95,37 @@ def run_fold(paper, ranker, data_params, search, transform, X, y, train, test, s
 
 
 def main():
-    """Run the repetition given in the arguments and write its results."""
+    """Run the fold given in the arguments and write its results."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--paper", required=True)
     parser.add_argument("--dataset", required=True)
     parser.add_argument("--method", required=True)
     parser.add_argument("--scenario", required=True)
     parser.add_argument("--repetition", required=True, type=int)
+    parser.add_argument("--fold", required=True, type=int)
     parser.add_argument("--n-jobs", type=int, default=1)
-    # An empty path means the default directory of scikit-learn
-    parser.add_argument("--data-home", default="")
+    # Without it, the datasets are downloaded to the default directory of
+    # scikit-learn
+    parser.add_argument("--data-home")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
 
     paper = PAPERS[args.paper]
-    X, y = load_dataset(paper["datasets"]["tag"], args.dataset, args.data_home or None)
+    X, y = load_dataset(paper["datasets"]["tag"], args.dataset, args.data_home)
     ranker = make_ranker(args.paper, args.method, args.n_jobs)
     data_params = paper["methods"][args.method].get("data_params")
     search = paper["methods"][args.method].get("search")
     transform = paper["scenarios"][args.scenario]["transform"]
     outer_cv = paper["cross_validation"]["outer"]
-    # The splits of all the repetitions are generated, and those of this one kept.
+    # The splits of all the repetitions are generated, and that of this fold kept.
     # The splitters have a fixed seed, so every method and scenario gets the same
     # splits, and the seed of the transformation of the training rankings of each
     # fold is its index among all the splits, so they also get the same rankings
-    n_splits = outer_cv.get_n_splits(X, y) // n_repetitions(outer_cv)
-    first = args.repetition * n_splits
-    splits = list(outer_cv.split(X, y))[first : first + n_splits]
-    folds = [
-        run_fold(
-            paper,
-            ranker,
-            data_params,
-            search,
-            transform,
-            X,
-            y,
-            train,
-            test,
-            first + fold,
-        )
-        for fold, (train, test) in enumerate(splits)
-    ]
+    split = args.repetition * n_folds(outer_cv) + args.fold
+    train, test = list(outer_cv.split(X, y))[split]
+    fold = run_fold(
+        paper, ranker, data_params, search, transform, X, y, train, test, split
+    )
 
     result = {
         "paper": args.paper,
@@ -145,6 +134,7 @@ def main():
         "scenario": args.scenario,
         "metrics": paper["metrics"],
         "repetition": args.repetition,
+        "fold": args.fold,
         "n_samples": len(X),
         "n_features": X.shape[1],
         "n_labels": y.shape[1],
@@ -159,7 +149,7 @@ def main():
             "numpy": np.__version__,
             "scipy": scipy.__version__,
         },
-        "folds": folds,
+        **fold,
     }
     # Written under another name and renamed, so that the output exists only when
     # it is complete
