@@ -1,12 +1,12 @@
 #!/bin/bash
 
-set -e
+set -euo pipefail
 
 # pandas for the tests with data frames, which the jobs that
 # do not install it skip
 python -m pip install pytest packaging pandas
 
-options=()
+options=(--verbose)
 
 if [[ "$DEPENDENCIES" == "minimum" ]]; then
     requirements="$RUNNER_TEMP/minimum-requirements.txt"
@@ -27,7 +27,7 @@ fi
 
 # A regular (not editable) install in an isolated build environment,
 # to test the package as users get it
-python -m pip install --verbose . "${options[@]}"
+python -m pip install "${options[@]}" .
 
 if [[ "$DEPENDENCIES" == "conda-forge" ]]; then
     # Fail if the environment does not satisfy the requirements of scikit-lr,

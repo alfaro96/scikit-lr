@@ -34,9 +34,9 @@ jobs:
   unit-tests:
     name: Python ${{ matrix.python }} on ${{ matrix.os }} (${{ matrix.dependencies }} dependencies)
     runs-on: ${{ matrix.os }}
-    # Skip the runs in forks: their changes are tested here when they open a
-    # pull request, so running the matrix there as well would only spend
-    # the minutes of their account
+    # Skip the runs in forks, whose changes are tested here when they open a
+    # pull request, so running the matrix there as well would only spend the
+    # minutes of their account
     if: github.repository == 'alfaro96/scikit-lr'
 
     strategy:
@@ -70,7 +70,7 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      - name: Build and install scikit-lr and the test dependencies
+      - name: Build and install scikit-lr
         env:
           DEPENDENCIES: ${{ matrix.dependencies }}
         run: bash build_tools/github/install.sh

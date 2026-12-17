@@ -23,26 +23,19 @@ if not cython_version.version_compare('>=' + cython_min_version)
   error('scikit-lr requires Cython>=' + cython_min_version + ', got ' + cython_version + ' instead')
 endif
 
-numpy_version = run_command(py,
-  ['-c', 'import importlib.metadata; print(importlib.metadata.version("numpy"))'],
-  check: true
-).stdout().strip()
-numpy_min_version = run_command(py, [min_version_script, 'numpy'], check: true).stdout().strip()
-if not numpy_version.version_compare('>=' + numpy_min_version)
-  error('scikit-lr requires NumPy>=' + numpy_min_version + ', got ' + numpy_version + ' instead')
-endif
+foreach package, name : {'numpy': 'NumPy', 'scipy': 'SciPy'}
+  package_version = run_command(py,
+    ['-c', 'import importlib.metadata; print(importlib.metadata.version("' + package + '"))'],
+    check: true
+  ).stdout().strip()
+  min_version = run_command(py, [min_version_script, package], check: true).stdout().strip()
+  if not package_version.version_compare('>=' + min_version)
+    error('scikit-lr requires ' + name + '>=' + min_version + ', got ' + package_version + ' instead')
+  endif
+endforeach
 
-scipy_version = run_command(py,
-  ['-c', 'import importlib.metadata; print(importlib.metadata.version("scipy"))'],
-  check: true
-).stdout().strip()
-scipy_min_version = run_command(py, [min_version_script, 'scipy'], check: true).stdout().strip()
-if not scipy_version.version_compare('>=' + scipy_min_version)
-  error('scikit-lr requires SciPy>=' + scipy_min_version + ', got ' + scipy_version + ' instead')
-endif
-
-# meson-python is not needed when running Meson directly,
-# so it is only checked when it is installed
+# meson-python is not needed when running Meson directly, so it is only checked
+# when it is installed
 meson_python_version_result = run_command(py,
   ['-c', 'import importlib.metadata; print(importlib.metadata.version("meson-python"))'],
   check: false

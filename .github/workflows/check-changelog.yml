@@ -10,6 +10,7 @@ on:
   pull_request:
     branches:
       - master
+      # Release branches
       - "[0-9]+.[0-9]+.X"
     types:
       - opened
@@ -20,8 +21,6 @@ on:
 
 permissions:
   contents: read
-  # The action lists the files and the labels of the pull request
-  pull-requests: read
 
 concurrency:
   # The runs of a pull request share a group, named after its number, which
@@ -34,9 +33,14 @@ jobs:
   check:
     name: Changelog entry
     runs-on: ubuntu-latest
-    # Skip the runs in forks, since their pull requests are checked
-    # when they target this repository
+    # Skip the runs in forks, whose changes are checked here
+    # when they open a pull request
     if: github.repository == 'alfaro96/scikit-lr'
+
+    permissions:
+      contents: read
+      # The action lists the files and the labels of the pull request
+      pull-requests: read
 
     steps:
       - name: Checkout scikit-lr
@@ -58,8 +62,8 @@ jobs:
         if: steps.tests_changed.outputs.check_changelog == 'true'
         uses: scientific-python/action-towncrier-changelog@f9c7df9a9f8b55cb0c12d94d14b281e9bcd101c0 # v2.0.0
         env:
-          GITHUB_TOKEN: ${{ github.token }}
           BOT_USERNAME: changelog-bot
+          GITHUB_TOKEN: ${{ github.token }}
 
       # Only when the entry is missing or wrong, not when an earlier step failed
       - name: Show how to add a changelog entry

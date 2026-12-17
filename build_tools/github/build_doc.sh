@@ -1,6 +1,6 @@
 #!/bin/bash
 
-set -e
+set -euo pipefail
 
 python -c "import sklr; sklr.show_versions()"
 

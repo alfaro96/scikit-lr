@@ -142,11 +142,7 @@ omit = ["sklr/_build_utils/*", "build/*"]
 
 [tool.ruff]
 line-length = 88
-extend-exclude = [
-    "build",
-    "doc/auto_examples",
-    "doc/modules/generated",
-]
+extend-exclude = ["build", "doc/auto_examples", "doc/modules/generated"]
 
 [tool.ruff.lint]
 extend-select = [
@@ -165,7 +161,7 @@ ignore = [
     "RUF002",  # Ambiguous Unicode character in a docstring, where math symbols are needed
     "RUF003",  # Ambiguous Unicode character in a comment, where math symbols are needed
     "RUF012",  # Mutable class attribute not annotated as shared by all instances, idiomatic in scikit-learn estimators
-    "W191",  # Conflicts with the formatter
+    "W191",  # Indentation contains tabs, which conflicts with the formatter
 ]
 
 [tool.ruff.lint.flake8-tidy-imports]
@@ -183,8 +179,8 @@ replace-untyped-imports-with-any = ["sklearn.*"]
 
 [tool.cython-lint]
 ban-relative-imports = true
-# Same codes as ruff, plus E501 because keeping Cython lines
-# under 88 characters often makes the code less readable
+# The codes that ruff does not report, plus E501, because keeping Cython
+# lines under 88 characters often makes the code less readable
 ignore = [
     "E24",  # Multiple spaces or tab after comma
     "E501",
