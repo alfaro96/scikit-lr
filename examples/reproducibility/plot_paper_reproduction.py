@@ -486,8 +486,8 @@ plot_scenarios()
 # repetitions of the cross-validation of a method on a dataset with complete
 # training rankings, including the choice of its parameters, on a logarithmic color
 # scale. The experiments run on the shared runners of GitHub Actions, whose
-# hardware and load change from run to run, and the repetitions of a dataset may
-# run on different machines, which hovering over a cell shows by their names in
+# hardware and load change from run to run, and the folds of a dataset may run on
+# different machines, which hovering over a cell shows by their names in
 # the report of the version. So the times only give the order of magnitude of the
 # cost of each method, and are not comparable between versions of scikit-lr.
 

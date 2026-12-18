@@ -1,7 +1,7 @@
 """Compare the results of scikit-lr with those published in a paper.
 
-Reads the results of every repetition of a version of scikit-lr, with the machine
-where each one ran, the published results and datasets of the paper and the
+Reads the results of every fold of a version of scikit-lr, with the machine where
+each one ran, the published results and datasets of the paper and the
 measurements of Snakemake, and writes the aggregated results as CSV and a report in
 Markdown.
 """
@@ -56,14 +56,14 @@ def aggregate(paper, results_dir):
     """Aggregate the folds and repetitions of each dataset, method and scenario.
 
     Returns a row for each metric of the paper, in the order of the scenarios and
-    the metrics of the paper, and the distinct machines where the repetitions ran,
+    the metrics of the paper, and the distinct machines where the folds ran,
     which each row names by their position in that list, from ``M1``. The rows of
     the metrics of a cell share its times and measurements, since the same
     predictions are scored with all of them.
     """
     cells = defaultdict(list)
     machines = []
-    for path in sorted(results_dir.glob("*/*/*/rep*.json")):
+    for path in sorted(results_dir.glob("*/*/*/rep*/fold*.json")):
         result = json.loads(path.read_text())
         key = (result["dataset"], result["method"], result["scenario"])
         cells[key].append((result, path.with_suffix(".benchmark.tsv")))
@@ -76,8 +76,7 @@ def aggregate(paper, results_dir):
     for (dataset, method, scenario), metric in itertools.product(
         order, PAPERS[paper]["metrics"]
     ):
-        repetitions = cells[dataset, method, scenario]
-        folds = [fold for result, _ in repetitions for fold in result["folds"]]
+        folds = [fold for fold, _ in cells[dataset, method, scenario]]
         scores = np.array([fold["scores"][metric] for fold in folds])
         best_params = Counter(
             ", ".join(
@@ -85,9 +84,13 @@ def aggregate(paper, results_dir):
             )
             for f in folds
         )
-        benchmarks = [read_benchmark(path) for _, path in repetitions if path.exists()]
+        benchmarks = [
+            read_benchmark(path)
+            for _, path in cells[dataset, method, scenario]
+            if path.exists()
+        ]
         row_machines = sorted(
-            {f"M{machines.index(result['machine']) + 1}" for result, _ in repetitions}
+            {f"M{machines.index(fold['machine']) + 1}" for fold in folds}
         )
         rows.append(
             {
@@ -96,9 +99,9 @@ def aggregate(paper, results_dir):
                 "scenario": scenario,
                 "metric": metric,
                 "metric_latex": METRICS[metric]["latex"],
-                "n_repetitions": len(repetitions),
+                "n_repetitions": len({fold["repetition"] for fold in folds}),
                 "n_folds": len(folds),
-                "n_samples": repetitions[0][0]["n_samples"],
+                "n_samples": folds[0]["n_samples"],
                 "score_mean": scores.mean(),
                 "score_std": scores.std(ddof=1) if len(scores) > 1 else 0.0,
                 "best_params_mode": best_params.most_common(1)[0][0],
@@ -171,7 +174,7 @@ def report(paper, version, rows, machines, paper_results, paper_datasets):
         "## Machines",
         "",
         (
-            "The machines where the repetitions ran, which the tables of the "
+            "The machines where the folds ran, which the tables of the "
             "scenarios name. The times are only comparable between results of the "
             "same machine."
         ),

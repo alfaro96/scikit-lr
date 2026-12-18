@@ -1,17 +1,18 @@
 # Reproduction of the experiments of the papers whose methods scikit-lr implements.
-# Each job runs one repetition of the cross-validation of a method on a dataset
-# and scenario, and writes its results under the version of scikit-lr, so that
+# Each job runs one fold of the cross-validation of a method on a dataset and
+# scenario, and writes its results under the version of scikit-lr, so that
 # a new version recomputes everything without overwriting the results of the
 # previous ones. Snakemake only runs the jobs whose results are missing, so the
 # results of the jobs can also be computed elsewhere, split into batches with
 # --config batch=i/n, and gathered here to write the reports.
 
+import shlex
 import sys
 
 import sklr
 
 sys.path.insert(0, f"{workflow.basedir}/workflow")
-from experiments import PAPERS, n_repetitions
+from experiments import PAPERS, n_folds, n_repetitions
 
 VERSION = sklr.__version__
 # The papers, datasets and scenarios to run, all of them by default, which --config
@@ -21,7 +22,7 @@ DATASET_NAMES = config.get("datasets")
 SCENARIO_NAMES = config.get("scenarios")
 BATCH = config.get("batch")
 N_JOBS = config.get("n_jobs", 1)
-DATA_HOME = config.get("data_home", "")
+DATA_HOME = config.get("data_home")
 RESULTS = "{paper}/results/" + VERSION
 SCRIPTS = f"{workflow.basedir}/workflow"
 
@@ -43,21 +44,21 @@ def selected(names, restriction):
 
 def cells(paper):
     """List the results of the cells of a paper, restricted as configured."""
+    outer_cv = PAPERS[paper]["cross_validation"]["outer"]
     # A method may only apply to some of the datasets of its paper
     return [
         cell
         for method, spec in PAPERS[paper]["methods"].items()
         for cell in expand(
-            RESULTS + "/{dataset}/{method}/{scenario}/rep{repetition}.json",
+            RESULTS + "/{dataset}/{method}/{scenario}/rep{repetition}/fold{fold}.json",
             paper=paper,
             dataset=selected(
                 spec.get("datasets", PAPERS[paper]["datasets"]["names"]), DATASET_NAMES
             ),
             method=method,
             scenario=selected(PAPERS[paper]["scenarios"], SCENARIO_NAMES),
-            repetition=range(
-                n_repetitions(PAPERS[paper]["cross_validation"]["outer"])
-            ),
+            repetition=range(n_repetitions(outer_cv)),
+            fold=range(n_folds(outer_cv)),
         )
     ]
 
@@ -88,19 +89,23 @@ rule cells:
 
 rule cell:
     output:
-        RESULTS + "/{dataset}/{method}/{scenario}/rep{repetition}.json",
+        RESULTS + "/{dataset}/{method}/{scenario}/rep{repetition}/fold{fold}.json",
     benchmark:
-        RESULTS + "/{dataset}/{method}/{scenario}/rep{repetition}.benchmark.tsv"
+        RESULTS
+        + "/{dataset}/{method}/{scenario}/rep{repetition}/fold{fold}.benchmark.tsv"
     threads: N_JOBS
     params:
         script=f"{SCRIPTS}/run_cell.py",
-        data_home=DATA_HOME,
+        # An empty argument would not reach the script, so the option is only given
+        # with a directory, and the script uses that of scikit-learn without it
+        data_home=f"--data-home {shlex.quote(DATA_HOME)}" if DATA_HOME else "",
     shell:
         "python {params.script:q}"
         " --paper {wildcards.paper} --dataset {wildcards.dataset}"
         " --method {wildcards.method} --scenario {wildcards.scenario}"
-        " --repetition {wildcards.repetition} --n-jobs {threads}"
-        " --data-home {params.data_home:q} --output {output:q}"
+        " --repetition {wildcards.repetition} --fold {wildcards.fold}"
+        " --n-jobs {threads}"
+        " {params.data_home} --output {output:q}"
 
 
 rule environment:
