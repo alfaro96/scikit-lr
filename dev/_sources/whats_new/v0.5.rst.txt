@@ -1,0 +1,89 @@
+.. currentmodule:: sklr
+
+.. _release_notes_0_5:
+
+===========
+Version 0.5
+===========
+
+.. include:: changelog_legend.inc
+
+.. towncrier release notes start
+
+.. _changes_0_5_0:
+
+Version 0.5.0
+=============
+
+**In development**
+
+:mod:`sklr.dummy`
+-----------------
+
+* |Enhancement| :class:`dummy.DummyLabelRanker` and :class:`dummy.DummyPartialLabelRanker`
+  warn with a :class:`UserWarning` in ``fit`` about the labels that no training
+  ranking of positive weight ranks together with another label, as the reduction
+  rankers do.
+  By :user:`Juan Carlos Alfaro Jiménez <alfaro96>`. :pr:`145`
+
+:mod:`sklr.reduction`
+---------------------
+
+* |MajorFeature| :class:`reduction.MulticlassLabelRanker` fits a multiclass classifier, by default
+  a decision tree, to the rankings of each subset of labels, and predicts the
+  ranking that disagrees with the fewest predictions of the classifiers. It learns
+  from complete rankings of at most 9 labels.
+  By :user:`Juan Carlos Alfaro Jiménez <alfaro96>`. :pr:`140`
+
+* |MajorFeature| :class:`reduction.PairwisePartialLabelRanker` fits a probabilistic classifier, by
+  default a decision tree, to whether the first label of each pair is ahead of, tied
+  with or behind the second one, and predicts the bucket order that the Bucket Pivot
+  Algorithm finds from the pair order matrix of their probabilities. It learns from
+  rankings with ties and incomplete rankings.
+  By :user:`Juan Carlos Alfaro Jiménez <alfaro96>`. :pr:`144`
+
+* |Efficiency| :class:`reduction.LabelwiseLabelRanker`, :class:`reduction.MulticlassLabelRanker` and
+  :class:`reduction.PairwiseLabelRanker` also predict with their estimators in
+  parallel, with ``n_jobs`` jobs.
+  By :user:`Juan Carlos Alfaro Jiménez <alfaro96>`. :pr:`145`
+
+* |Enhancement| :class:`reduction.PairwiseLabelRanker` gains an ``error_fallback`` parameter. With
+  ``error_fallback="prior"``, a pair of labels whose estimator fails to fit, for
+  example a calibrated classifier with too few samples for its inner
+  cross-validation, predicts the relative frequency of each order in its training
+  rankings instead, with a :class:`~sklearn.exceptions.FitFailedWarning`.
+  By :user:`Juan Carlos Alfaro Jiménez <alfaro96>`. :pr:`144`
+
+* |Enhancement| :class:`reduction.LabelwiseLabelRanker` and :class:`reduction.MulticlassLabelRanker`
+  gain the ``error_fallback`` parameter of :class:`reduction.PairwiseLabelRanker`.
+  With ``error_fallback="prior"``, a label or a subset of labels whose estimator fails
+  to fit predicts the relative frequency of each class in its training rankings
+  instead, with a :class:`~sklearn.exceptions.FitFailedWarning`.
+  By :user:`Juan Carlos Alfaro Jiménez <alfaro96>`.
+* :class:`reduction.LabelwiseLabelRanker` and :class:`reduction.PairwiseLabelRanker`
+  gain a ``random_state`` parameter, which sets the ``random_state`` parameters of the
+  estimator of each label or pair of labels to its own seed, as in
+  :class:`reduction.MulticlassLabelRanker`.
+  By :user:`Juan Carlos Alfaro Jiménez <alfaro96>`. :pr:`145`
+
+* |Fix| :class:`reduction.LabelwiseLabelRanker` with an estimator without
+  ``fit_likelihood`` no longer fails when all the training rankings of positive
+  weight put a label at the same position, which many classifiers cannot be fitted
+  to: that label gets a :class:`~sklearn.dummy.DummyClassifier` that predicts this
+  position, as the other reduction rankers do.
+  By :user:`Juan Carlos Alfaro Jiménez <alfaro96>`. :pr:`145`
+
+* |API| The class that the estimators of :class:`reduction.PairwiseLabelRanker` predict
+  when the first label of a pair is behind the second one is now ``-1`` instead of
+  ``0``, as in :class:`reduction.PairwisePartialLabelRanker`, where ``0`` means that
+  both labels are tied.
+  By :user:`Juan Carlos Alfaro Jiménez <alfaro96>`. :pr:`145`
+
+:mod:`sklr.tree`
+----------------
+
+* |Enhancement| :class:`tree.DecisionTreeLabelRanker` and :class:`tree.DecisionTreePartialLabelRanker`
+  warn with a :class:`UserWarning` in ``fit`` about the labels that no training
+  ranking of positive weight ranks together with another label, as the reduction
+  rankers do.
+  By :user:`Juan Carlos Alfaro Jiménez <alfaro96>`. :pr:`145`
